@@ -12,6 +12,11 @@ healthcheckTimeout = 30
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
+# Seconds Railway waits between SIGTERM and SIGKILL. The app drains in-flight
+# requests for up to SHUTDOWN_TIMEOUT_SECONDS (30) on SIGTERM; Railway's default
+# gap is undocumented, so pin it above the app's drain or the drain is cut short.
+drainingSeconds = 35
+
 # Replica count lives here rather than in the dashboard, so the topology is
 # reviewable and survives someone clicking in a hurry.
 #
