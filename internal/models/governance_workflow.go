@@ -21,21 +21,13 @@ var ErrSelfSuccession = errors.New("segregation of duties: a different approver 
 // The system-actor exemption now lives in the shared engine, which applies it
 // to every chain rather than to these three by hand.
 
-// PaymentStages is the ordered payment workflow.
-var PaymentStages = []string{"PM Approval", "Finance Review", "Payment Authorization", "Paid"}
-
-// VariationStages is the ordered variation approval chain.
-var VariationStages = []string{"Project Manager", "Department Head", "Procurement", "Management"}
-
-const (
-	// PaymentAuthorizedIdx is the stage index whose completion authorizes
-	// disbursement (the point finance should book the AP).
-	paymentAuthorizeIdx = 2
-)
-
 type PaymentStep struct {
 	Step string `json:"step"`
 	By   string `json:"by,omitempty"`
+	// ByID is the signer's stable identity (session email, else user id).
+	// `by` stays the display name the UI shows; segregation of duties compares
+	// on this. Absent on steps signed before migration 026.
+	ByID string `json:"byId,omitempty"`
 	Date string `json:"date,omitempty"`
 }
 
@@ -53,19 +45,32 @@ type GovPayment struct {
 	UpdatedAt   time.Time     `json:"updatedAt"`
 }
 
-// NewPayment builds a payment at stage 0 with the payable computed and an empty
-// per-stage history.
+// NewPayment builds a payment at its chain's first stage with the payable
+// computed and an empty per-stage history.
 func NewPayment(id, milestoneID, contractID string, amount int64, retention int) GovPayment {
-	hist := make([]PaymentStep, len(PaymentStages))
-	for i, s := range PaymentStages {
-		hist[i] = PaymentStep{Step: s}
-	}
+	chain, _ := GovernanceChain(ChainGovPayment)
 	return GovPayment{
 		ID: id, MilestoneID: milestoneID, ContractID: contractID,
 		Amount: amount, Retention: retention,
 		Payable: amount * int64(100-retention) / 100,
-		Stage:   0, Status: PaymentStages[0], History: hist,
+		Stage:   0, Status: chain.Desks[0].Desk, History: paymentHistory(chain),
 	}
+}
+
+func paymentHistory(chain GovApprovalChain) []PaymentStep {
+	hist := make([]PaymentStep, len(chain.Desks))
+	for i, d := range chain.Desks {
+		hist[i] = PaymentStep{Step: d.Desk}
+	}
+	return hist
+}
+
+func approvalSlots(chain GovApprovalChain) []VariationApproval {
+	app := make([]VariationApproval, len(chain.Desks))
+	for i, d := range chain.Desks {
+		app[i] = VariationApproval{Step: d.Desk}
+	}
+	return app
 }
 
 // GovPaymentPatch corrects a payment's figures. Stage, status and history are
@@ -81,39 +86,41 @@ func (p *GovPayment) RecomputePayable() {
 	p.Payable = p.Amount * int64(100-p.Retention) / 100
 }
 
-// Advance completes the current pending stage, returns the index just completed
-// and whether that completion authorizes disbursement / marks paid.
-func (p *GovPayment) Advance(by, date string) (completed int, authorized, paid bool, err error) {
-	if p.Stage >= len(PaymentStages) {
+// Advance completes the current pending stage as actor, returning the index
+// just completed and whether that completion authorizes disbursement / marks
+// paid. The actor must hold the stage (role patterns + its permission); see
+// governance_chains.go.
+func (p *GovPayment) Advance(a GovActor, date string) (completed int, authorized, paid bool, err error) {
+	m := currentGovMatrix.Load()
+	chain := m.chains[ChainGovPayment]
+	n := len(chain.Desks)
+	if p.Stage >= n {
 		return -1, false, false, ErrWorkflowComplete
 	}
-	if len(p.History) < len(PaymentStages) {
-		p.History = make([]PaymentStep, len(PaymentStages))
-		for i, s := range PaymentStages {
-			p.History[i].Step = s
-		}
+	if len(p.History) < n {
+		p.History = paymentHistory(chain)
 	}
-	// Sequencing and segregation of duties are the shared engine's, not this
-	// file's — see governance_chains.go.
-	completed, _, err = govAdvance("gov.payment", "", p.Stage, paymentSteps(p.History), by)
+	desk, completed, _, err := govAdvance(m, ChainGovPayment, p.Stage, paymentSteps(p.History), nil, a)
 	if err != nil {
 		return -1, false, false, err
 	}
-	p.History[completed] = PaymentStep{Step: PaymentStages[completed], By: by, Date: date}
+	p.History[completed] = PaymentStep{Step: desk.Desk, By: a.StoredName(), ByID: a.ID, Date: date}
 	p.Stage++
-	if p.Stage >= len(PaymentStages) {
-		p.Status = "Paid"
+	if p.Stage >= n {
+		p.Status = chain.TerminalLabel
 		paid = true
 	} else {
-		p.Status = PaymentStages[p.Stage]
+		p.Status = chain.Desks[p.Stage].Desk
 	}
-	authorized = completed == paymentAuthorizeIdx
+	authorized = desk.Desk == PaymentAuthorizationDesk
 	return completed, authorized, paid, nil
 }
 
 type VariationApproval struct {
 	Step string `json:"step"`
 	By   string `json:"by,omitempty"`
+	// ByID is the signer's stable identity — see PaymentStep.ByID.
+	ByID string `json:"byId,omitempty"`
 	Date string `json:"date,omitempty"`
 	// Note carries the decline reason on the step that rejected. A refusal with
 	// no stated reason leaves the raiser nothing to act on, and the platform
@@ -154,12 +161,10 @@ type GovVariationPatch struct {
 
 // NewVariation builds a Pending variation, auto-recording the first stage
 // (Project Manager) as approved by the raiser.
-func NewVariation(id, contractID, number, title string, amount int64, days int, description, reason, impact, raisedBy, date string) GovVariation {
-	app := make([]VariationApproval, len(VariationStages))
-	for i, s := range VariationStages {
-		app[i] = VariationApproval{Step: s}
-	}
-	app[0] = VariationApproval{Step: VariationStages[0], By: raisedBy, Date: date}
+func NewVariation(id, contractID, number, title string, amount int64, days int, description, reason, impact string, raisedBy GovActor, date string) GovVariation {
+	chain, _ := GovernanceChain(ChainGovVariation)
+	app := approvalSlots(chain)
+	app[0] = VariationApproval{Step: chain.Desks[0].Desk, By: raisedBy.StoredName(), ByID: raisedBy.ID, Date: date}
 	return GovVariation{
 		ID: id, ContractID: contractID, Number: number, Title: title, Amount: amount,
 		ExtensionDays: days, Description: description, Reason: reason, Impact: impact,
@@ -167,53 +172,84 @@ func NewVariation(id, contractID, number, title string, amount int64, days int, 
 	}
 }
 
-// Advance records the next approval. Returns true once fully approved.
-func (v *GovVariation) Advance(by, date string) (approved bool, err error) {
-	if v.Status != "Pending" {
-		return false, ErrWorkflowComplete
+// raiserRecord is who raised a variation/requisition: its first approval.
+func raiserRecord(app []VariationApproval) *stepRecord {
+	if len(app) == 0 {
+		return nil
 	}
-	if v.Stage >= len(VariationStages) {
-		v.Status = "Approved"
+	return &stepRecord{Step: app[0].Step, By: app[0].By, ByID: app[0].ByID}
+}
+
+// advanceApprovals is the shared advance of the two approval-list workflows
+// (variations and requisitions).
+func advanceApprovals(chainKey string, stage *int, approvals *[]VariationApproval, a GovActor, date string) (approved bool, err error) {
+	m := currentGovMatrix.Load()
+	chain := m.chains[chainKey]
+	n := len(chain.Desks)
+	if *stage >= n {
 		return true, nil
 	}
-	if len(v.Approvals) < len(VariationStages) {
-		v.Approvals = make([]VariationApproval, len(VariationStages))
-		for i, s := range VariationStages {
-			v.Approvals[i].Step = s
-		}
+	if len(*approvals) < n {
+		*approvals = approvalSlots(chain)
 	}
-	// Sequencing and segregation of duties are the shared engine's — see
-	// governance_chains.go.
-	completed, _, err := govAdvance("gov.variation", "", v.Stage, variationSteps(v.Approvals), by)
+	desk, completed, _, err := govAdvance(m, chainKey, *stage, variationSteps(*approvals), raiserRecord(*approvals), a)
 	if err != nil {
 		return false, err
 	}
-	v.Approvals[completed] = VariationApproval{Step: VariationStages[completed], By: by, Date: date}
-	v.Stage++
-	if v.Stage >= len(VariationStages) {
-		v.Status = "Approved"
-		return true, nil
-	}
-	return false, nil
+	(*approvals)[completed] = VariationApproval{Step: desk.Desk, By: a.StoredName(), ByID: a.ID, Date: date}
+	*stage++
+	return *stage >= n, nil
 }
 
-// Reject terminates the variation.
-// Reject declines the variation at the stage it has reached, recording who
-// declined it and why on that step.
-func (v *GovVariation) Reject(by, date, reason string) {
-	v.Status = "Rejected"
-	at := v.Stage
-	if at >= len(v.Approvals) {
-		at = len(v.Approvals) - 1
+// rejectApprovals records a refusal on the stage the workflow has reached,
+// after checking the actor holds that stage.
+func rejectApprovals(chainKey string, stage int, approvals []VariationApproval, a GovActor, date, reason string) error {
+	m := currentGovMatrix.Load()
+	if err := govAuthorizeReject(m, chainKey, stage, variationSteps(approvals), a, reason); err != nil {
+		return err
+	}
+	at := stage
+	if at >= len(approvals) {
+		at = len(approvals) - 1
 	}
 	if at < 0 {
-		return
+		return nil
 	}
-	step := v.Approvals[at].Step
-	if step == "" && at < len(VariationStages) {
-		step = VariationStages[at]
+	step := approvals[at].Step
+	if chain := m.chains[chainKey]; step == "" && at < len(chain.Desks) {
+		step = chain.Desks[at].Desk
 	}
-	v.Approvals[at] = VariationApproval{Step: step, By: by, Date: date, Note: reason}
+	approvals[at] = VariationApproval{Step: step, By: a.StoredName(), ByID: a.ID, Date: date, Note: reason}
+	return nil
+}
+
+// Advance records the next approval as actor. Returns true once fully approved.
+func (v *GovVariation) Advance(a GovActor, date string) (approved bool, err error) {
+	if v.Status != "Pending" {
+		return false, ErrWorkflowComplete
+	}
+	approved, err = advanceApprovals(ChainGovVariation, &v.Stage, &v.Approvals, a, date)
+	if err != nil {
+		return false, err
+	}
+	if approved {
+		v.Status = "Approved"
+	}
+	return approved, nil
+}
+
+// Reject declines the variation at the stage it has reached, recording who
+// declined it and why on that step. The actor must hold that stage, as for an
+// advance; a variation that is no longer pending cannot be rejected.
+func (v *GovVariation) Reject(a GovActor, date, reason string) error {
+	if v.Status != "Pending" {
+		return ErrWorkflowComplete
+	}
+	if err := rejectApprovals(ChainGovVariation, v.Stage, v.Approvals, a, date, reason); err != nil {
+		return err
+	}
+	v.Status = "Rejected"
+	return nil
 }
 
 // ----- inputs -----
@@ -234,7 +270,9 @@ type CreateVariationInput struct {
 }
 
 type WorkflowActionInput struct {
-	By string `json:"by"` // optional actor override; defaults to the session user
+	// By is accepted for compatibility and ignored: the signer is always the
+	// verified session. A body naming someone else is logged, never honoured.
+	By string `json:"by"`
 	// Reason is required on a reject and ignored on an advance.
 	Reason string `json:"reason"`
 }

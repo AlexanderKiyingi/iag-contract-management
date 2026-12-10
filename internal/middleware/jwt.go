@@ -81,6 +81,7 @@ func SessionFromClaims(ctx context.Context, claims *platformauth.Claims, lookup 
 		DisplayName: displayName,
 		Permissions: claims.Permissions,
 		UserID:      claims.Subject,
+		Groups:      append([]string(nil), claims.Groups...),
 	}
 	if lookup != nil && sess.Email != "" {
 		if sup, ok, _ := lookup.ContractorSupervisor(ctx, sess.Email); ok {

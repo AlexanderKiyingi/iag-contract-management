@@ -3,17 +3,17 @@ package models
 import "testing"
 
 func TestRequisitionApprovalChain(t *testing.T) {
-	rq := NewRequisition("R1", "REQ-1", "Solar backup", 286_000_000, "James", "d")
+	rq := NewRequisition("R1", "REQ-1", "Solar backup", 286_000_000, ta("James"), "d")
 	if rq.Status != "Pending Approval" || rq.Stage != 1 {
 		t.Fatalf("initial status/stage = %q/%d", rq.Status, rq.Stage)
 	}
-	rq.Advance("dept", "d")
-	rq.Advance("fin", "d")
-	approved, _ := rq.Advance("mgmt", "d")
+	rq.Advance(ta("dept"), "d")
+	rq.Advance(ta("fin"), "d")
+	approved, _ := rq.Advance(ta("mgmt"), "d")
 	if !approved || rq.Status != "Approved" {
 		t.Fatalf("should be approved after 4 stages: %q", rq.Status)
 	}
-	if _, err := rq.Advance("x", "d"); err != ErrWorkflowComplete {
+	if _, err := rq.Advance(ta("x"), "d"); err != ErrWorkflowComplete {
 		t.Fatal("cannot advance an approved requisition")
 	}
 }

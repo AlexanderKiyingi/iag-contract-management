@@ -132,16 +132,43 @@ var (
 	}
 )
 
+// PermManageApprovalChains gates the governance approval-matrix admin API.
+const PermManageApprovalChains = "contracts.manage_approval_chains"
+
+// workflowPermissions are the non-CRUD permissions: one per governance
+// approval stage (contracts.approve_<chain>_<stage>) plus the matrix admin
+// permission. They are registered with auth like the CRUD keys, and are in
+// allPermissionKeys so custom roles can carry them.
+func workflowPermissions() []PermissionDescriptor {
+	out := StagePermissionDescriptors()
+	return append(out, PermissionDescriptor{
+		Name:        PermManageApprovalChains,
+		Description: "Edit and reload the governance approval desk matrix",
+	})
+}
+
 var allPermissionKeys = buildAllPermissionKeys()
 
 func buildAllPermissionKeys() []string {
-	keys := make([]string, 0, len(permissionModules)*len(crudActions))
+	keys := make([]string, 0, len(permissionModules)*len(crudActions)+16)
 	for _, m := range permissionModules {
 		for _, a := range crudActions {
 			keys = append(keys, m.ID+"."+a.Key)
 		}
 	}
+	for _, d := range workflowPermissions() {
+		keys = append(keys, d.Name)
+	}
 	return keys
+}
+
+// knownPermissionSet is every permission this service registers.
+func knownPermissionSet() map[string]bool {
+	out := make(map[string]bool, len(allPermissionKeys))
+	for _, k := range allPermissionKeys {
+		out[k] = true
+	}
+	return out
 }
 
 // PermissionCatalogData is served at GET /v1/permissions/catalog.
@@ -168,7 +195,7 @@ func PermissionDescriptors() []PermissionDescriptor {
 			})
 		}
 	}
-	return out
+	return append(out, workflowPermissions()...)
 }
 
 // NormalizePermissions resolves legacy aliases against the canonical key set.
