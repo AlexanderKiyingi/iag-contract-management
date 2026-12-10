@@ -48,10 +48,26 @@ type GovRequisition struct {
 	LinkedContract    *string             `json:"linkedContract,omitempty"`
 	// PMProjectID is carried onto the contract this requisition converts into,
 	// so the resulting contract inherits its parent Project Management project.
-	PMProjectID string    `json:"pmProjectId,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	PMProjectID string `json:"pmProjectId,omitempty"`
+	// Procurement* mirror procurement's own approval of this requisition (it
+	// re-approves every governance requisition against the department budget
+	// before any money moves). Set by the procurement outcome consumer.
+	ProcurementStatus        string     `json:"procurementStatus,omitempty"`
+	ProcurementRequisitionID string     `json:"procurementRequisitionId,omitempty"`
+	ProcurementDocNo         string     `json:"procurementDocNo,omitempty"`
+	ProcurementDecidedBy     string     `json:"procurementDecidedBy,omitempty"`
+	ProcurementDecidedAt     *time.Time `json:"procurementDecidedAt,omitempty"`
+	ProcurementNote          string     `json:"procurementNote,omitempty"`
+	CreatedAt                time.Time  `json:"createdAt"`
+	UpdatedAt                time.Time  `json:"updatedAt"`
 }
+
+// Procurement statuses on a governance requisition.
+const (
+	ProcurementAwaiting = "Awaiting procurement approval"
+	ProcurementApproved = "Procurement approved"
+	ProcurementRejected = "Procurement rejected"
+)
 
 // NewRequisition opens a requisition with the raiser recorded as the first
 // (Project Manager) approval.
