@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -12,6 +13,9 @@ import (
 
 type Postgres struct {
 	Pool *pgxpool.Pool
+	// apiAudit batches contract_api_audit rows; see LogAPIRequest. Nil when
+	// the Postgres was not built by Connect, which makes LogAPIRequest a no-op.
+	apiAudit *platformdb.BatchWriter
 }
 
 func Connect(ctx context.Context, databaseURL string) (*Postgres, error) {
@@ -39,11 +43,20 @@ func Connect(ctx context.Context, databaseURL string) (*Postgres, error) {
 		pool.Close()
 		return nil, err
 	}
+	pg.apiAudit = newAPIAuditWriter(pool)
 	return pg, nil
 }
 
+// Close flushes any queued API audit rows (bounded, in case CloseAudit was not
+// called first) and closes the pool.
 func (p *Postgres) Close() {
-	if p != nil && p.Pool != nil {
+	if p == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = p.CloseAudit(ctx)
+	cancel()
+	if p.Pool != nil {
 		p.Pool.Close()
 	}
 }

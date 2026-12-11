@@ -134,6 +134,11 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("shutdown", "error", err)
 	}
+	// After the server drains (no more requests to audit), before the
+	// deferred pg.Close.
+	if err := pg.CloseAudit(shutdownCtx); err != nil {
+		slog.Warn("api audit flush", "error", err)
+	}
 	// Stop background goroutines (jwks refresh, permissions retry).
 	cancel()
 
