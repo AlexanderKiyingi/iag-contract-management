@@ -239,22 +239,21 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		if g.events == nil || !(authorized || paid) {
 			return nil
 		}
-		var contractor, number, currency string
+		var contractor, number, currency, department, pmProjectID string
 		if c, cerr := g.gov.GetContract(ctx, updated.ContractID); cerr == nil {
 			contractor, number, currency = c.Contractor, c.Number, c.Currency
+			department, pmProjectID = c.Department, c.PMProjectID
 		}
 		// The contract's own currency. Without it finance booked every contract
 		// payable as UGX, so a payment on a USD contract became the same number
 		// of shillings.
-		if strings.TrimSpace(currency) == "" {
-			currency = "UGX"
-		}
+		currency = contractCurrency(currency)
 		if authorized {
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.authorized", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID,
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
-				"currency": currency,
+				"currency": currency, "department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -263,7 +262,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.paid", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
-				"currency": currency,
+				"currency": currency, "department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -392,10 +391,17 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 			_ = g.gov.AddContractValue(r.Context(), updated.ContractID, updated.Amount)
 		}
 		if g.events != nil {
-			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", map[string]any{
+			data := map[string]any{
 				"variationId": updated.ID, "contractId": updated.ContractID, "number": updated.Number,
 				"amount": updated.Amount, "extensionDays": updated.ExtensionDays,
-			}, updated.ID)
+			}
+			if c, cerr := g.gov.GetContract(r.Context(), updated.ContractID); cerr == nil {
+				data["contractNumber"] = c.Number
+				data["currency"] = contractCurrency(c.Currency)
+				data["pmProjectId"] = c.PMProjectID
+				data["contractValue"] = c.Value
+			}
+			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", data, updated.ID)
 		}
 		g.postContractSystem(updated.ContractID,
 			"Variation "+strings.TrimSpace(updated.Number)+" approved")
@@ -559,4 +565,13 @@ func (g *GovernanceController) RejectVariation(w http.ResponseWriter, r *http.Re
 	g.postContractSystem(updated.ContractID,
 		"Variation "+strings.TrimSpace(updated.Number)+" rejected: "+reason)
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// contractCurrency is the currency a contract's money is in; contracts saved
+// before currency existed are shillings.
+func contractCurrency(c string) string {
+	if c = strings.TrimSpace(c); c != "" {
+		return c
+	}
+	return "UGX"
 }

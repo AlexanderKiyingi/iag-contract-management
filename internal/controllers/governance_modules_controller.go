@@ -111,6 +111,7 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 			"estimate": updated.Estimate, "supplier": updated.Supplier,
 			"procurementMethod": updated.ProcurementMethod, "budgetCode": updated.BudgetCode,
 			"department": updated.Department, "requester": updated.Requester,
+			"pmProjectId": updated.PMProjectID,
 		}, updated.No)
 		if g.events.Enabled() {
 			if marked, merr := g.gov.MarkRequisitionAwaitingProcurement(r.Context(), updated.ID); merr == nil && marked != nil {
@@ -295,6 +296,8 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 	if g.events != nil {
 		g.events.PublishCommercial(r.Context(), "contracts.requisition.converted", map[string]any{
 			"requisitionId": rq.ID, "no": rq.No, "contractId": created.ID, "contractNumber": created.Number,
+			"contractor": created.Contractor, "value": created.Value, "currency": contractCurrency(created.Currency),
+			"pmProjectId": created.PMProjectID,
 		}, rq.No)
 	}
 	views.JSON(w, http.StatusCreated, created)
