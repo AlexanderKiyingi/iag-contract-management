@@ -470,6 +470,9 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 		"name":        c.Name,
 		"status":      string(c.Status),
 		"pmProjectId": c.PMProjectID,
+		"contractId":  c.ID,
+		"value":       c.Value,
+		"currency":    contractCurrency(c.Currency),
 	}, c.ID)
 }
 
