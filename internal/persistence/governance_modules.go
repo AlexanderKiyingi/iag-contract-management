@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,7 +15,9 @@ import (
 
 const reqCols = `id, no, title, department, requester, type, procurement_method, supplier,
 	estimate, budget_code, urgency, status, stage, approvals, justification, docs,
-	linked_contract, created_at, updated_at, pm_project_id`
+	linked_contract, created_at, updated_at, pm_project_id, procurement_status,
+	procurement_requisition_id, procurement_doc_no, procurement_decided_by,
+	procurement_decided_at, procurement_note`
 
 func (s *GovStore) ListRequisitions(ctx context.Context) ([]models.GovRequisition, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+reqCols+` FROM gov_requisitions ORDER BY created_at DESC`)
@@ -87,6 +90,50 @@ func (s *GovStore) UpdateRequisitionDetails(ctx context.Context, r models.GovReq
 	return rr, err
 }
 
+// MarkRequisitionAwaitingProcurement records that the approved requisition was
+// handed to procurement and has not been decided there yet. It never overwrites
+// a decision that already arrived (events can race the HTTP response).
+func (s *GovStore) MarkRequisitionAwaitingProcurement(ctx context.Context, id string) (*models.GovRequisition, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE gov_requisitions SET procurement_status=$2, updated_at=NOW()
+		WHERE id=$1 AND procurement_status IN ('', $2)
+		RETURNING `+reqCols, id, models.ProcurementAwaiting)
+	rr, err := scanReq(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.GetRequisition(ctx, id)
+	}
+	return rr, err
+}
+
+// ProcurementOutcome is procurement's decision on a governance requisition.
+type ProcurementOutcome struct {
+	Ref                      string // governance requisition no or id
+	Status                   string // models.ProcurementApproved / ProcurementRejected
+	ProcurementRequisitionID string
+	ProcurementDocNo         string
+	DecidedBy                string
+	DecidedAt                *time.Time
+	Note                     string
+}
+
+// SetRequisitionProcurementOutcome stores procurement's decision. A later
+// decision replaces an earlier one (a rejected requisition can be resubmitted
+// and approved). Returns ErrGovNotFound when no requisition matches the ref.
+func (s *GovStore) SetRequisitionProcurementOutcome(ctx context.Context, o ProcurementOutcome) (*models.GovRequisition, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE gov_requisitions SET procurement_status=$2, procurement_requisition_id=$3,
+			procurement_doc_no=$4, procurement_decided_by=$5, procurement_decided_at=COALESCE($6, NOW()),
+			procurement_note=$7, updated_at=NOW()
+		WHERE id=$1 OR no=$1
+		RETURNING `+reqCols,
+		o.Ref, o.Status, o.ProcurementRequisitionID, o.ProcurementDocNo, o.DecidedBy, o.DecidedAt, o.Note)
+	rr, err := scanReq(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrGovNotFound
+	}
+	return rr, err
+}
+
 func (s *GovStore) DeleteRequisition(ctx context.Context, idOrNo string) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM gov_requisitions WHERE id=$1 OR no=$1`, idOrNo)
 	if err != nil {
@@ -103,7 +150,9 @@ func scanReq(row pgx.Row) (*models.GovRequisition, error) {
 	var app, docs []byte
 	if err := row.Scan(&r.ID, &r.No, &r.Title, &r.Department, &r.Requester, &r.Type, &r.ProcurementMethod,
 		&r.Supplier, &r.Estimate, &r.BudgetCode, &r.Urgency, &r.Status, &r.Stage, &app, &r.Justification,
-		&docs, &r.LinkedContract, &r.CreatedAt, &r.UpdatedAt, &r.PMProjectID); err != nil {
+		&docs, &r.LinkedContract, &r.CreatedAt, &r.UpdatedAt, &r.PMProjectID, &r.ProcurementStatus,
+		&r.ProcurementRequisitionID, &r.ProcurementDocNo, &r.ProcurementDecidedBy,
+		&r.ProcurementDecidedAt, &r.ProcurementNote); err != nil {
 		return nil, err
 	}
 	r.Approvals = []models.VariationApproval{}

@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -103,13 +105,22 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 		return
 	}
 	if approved && g.events != nil {
-		// Procurement consumes this to begin sourcing / raise a PO.
+		// Procurement consumes this and re-approves the requisition against
+		// the department budget; its decision comes back as
+		// procurement.governance_requisition.* (internal/consumer).
 		g.events.PublishCommercial(r.Context(), "contracts.requisition.approved", map[string]any{
 			"requisitionId": updated.ID, "no": updated.No, "title": updated.Title,
 			"estimate": updated.Estimate, "supplier": updated.Supplier,
 			"procurementMethod": updated.ProcurementMethod, "budgetCode": updated.BudgetCode,
-			"department": updated.Department,
+			"department": updated.Department, "requester": updated.Requester,
 		}, updated.No)
+		if g.events.Enabled() {
+			if marked, merr := g.gov.MarkRequisitionAwaitingProcurement(r.Context(), updated.ID); merr == nil && marked != nil {
+				updated = marked
+			} else if merr != nil {
+				slog.Warn("mark requisition awaiting procurement", "id", updated.ID, "error", merr)
+			}
+		}
 	}
 	g.notifyGovDecision(r.Context(), "Requisition "+strings.TrimSpace(updated.No),
 		updated.ID, outcomeFor(approved), updated.Stage, updated.Requester)
@@ -241,6 +252,19 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 	if rq.LinkedContract != nil && *rq.LinkedContract != "" {
 		views.Error(w, http.StatusConflict, "requisition already converted")
 		return
+	}
+	// Procurement re-approves every governance requisition against the
+	// department budget; no contract until it has. Requisitions approved before
+	// this hand-off existed carry no procurement status and are not held.
+	if requireProcurementApproval() {
+		switch rq.ProcurementStatus {
+		case models.ProcurementAwaiting:
+			views.Error(w, http.StatusConflict, "requisition is awaiting procurement approval")
+			return
+		case models.ProcurementRejected:
+			views.Error(w, http.StatusConflict, "requisition was rejected by procurement")
+			return
+		}
 	}
 	contract := models.GovContract{
 		ID: models.NewGovID("GCT"), Number: rq.No, Name: rq.Title, Contractor: rq.Supplier,
@@ -743,4 +767,11 @@ func applyCloseout(c *models.GovCloseout, in models.CloseoutInput) {
 	if in.Status != nil {
 		c.Status = *in.Status
 	}
+}
+
+// requireProcurementApproval gates conversion on procurement's decision.
+// CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL=false turns the gate off (e.g. while
+// the procurement consumer is not deployed).
+func requireProcurementApproval() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL")), "false")
 }

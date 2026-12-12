@@ -29,6 +29,8 @@ schema) for contract workspace data.
 | `KAFKA_BROKERS` | Comma-separated broker list |
 | `NOTIFY_DEFAULT_RECIPIENT` | Email for assistance/milestone alerts |
 | `MILESTONE_REMINDER_DAYS` | Jobs CLI: due-soon window (default `7`) |
+| `PROCUREMENT_OUTCOME_CONSUMER_ENABLED` | `false` stops the procurement outcome consumer (runs whenever `KAFKA_BROKERS` is set) |
+| `CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL` | `false` lets a requisition convert to a contract before procurement decides (default: held) |
 
 See `config/.env.production.example` for a full production template.
 
@@ -45,6 +47,22 @@ Topic: **`iag.commercial`** (source `iag.contract-management`)
 | `contracts.assistance.requested` | Assistance message posted |
 | `contracts.milestone.due_soon` | Jobs CLI finds milestone within reminder window |
 | `contracts.alert.raised` | Notification dispatch envelope (→ iag-notifications) |
+| `contracts.requisition.approved` | Governance requisition approved here → procurement imports it as **Pending Approval** and re-approves it against the department budget |
+| `contracts.requisition.converted` | Requisition converted into a contract |
+
+### Consumed (group `iag.contract-management.commercial`, dedupe `contracts.processed_events`)
+
+| Type | Effect |
+|------|--------|
+| `procurement.governance_requisition.approved` | `procurementStatus` → `Procurement approved`; requester notified; the requisition can now be converted |
+| `procurement.governance_requisition.rejected` | `procurementStatus` → `Procurement rejected` (+ `procurementNote`); requester notified; conversion refused (409) |
+
+Payload: `requisitionRef` (requisition no, or id), `procurementRequisitionId`,
+`procurementDocNo`, `approvedBy`/`approvedAt` or `rejectedBy`/`rejectedAt`, `reason`.
+Between the hand-off and the decision a requisition reads
+`procurementStatus: "Awaiting procurement approval"` and `POST /requisitions/:id/convert`
+answers 409. Requisitions approved before this hand-off carry no procurement status and
+convert as before.
 
 ## Jobs
 

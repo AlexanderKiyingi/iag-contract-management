@@ -101,6 +101,8 @@ func main() {
 		slog.Info("event bus enabled (durable outbox)", "topic", events.TopicCommercial)
 	}
 
+	startProcurementOutcomeConsumer(ctx, pg, eventBus)
+
 	engine := router.New(cfg, pg, verifier, pg, eventBus)
 
 	addr := ":" + cfg.Port
