@@ -227,6 +227,7 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	// Monthly report (MR): contractors, per-period progress reports, IPC
 	// valuations, and the executive-summary rollup.
 	gov.GET("/contractors", wrap(mvc.Governance.ListContractors))
+	gov.GET("/supplier-parties", wrap(mvc.Governance.ListSupplierParties))
 	gov.POST("/contractors", wrap(mvc.Governance.CreateContractor))
 	gov.GET("/contractors/:id", wrap(mvc.Governance.GetContractor))
 	gov.PATCH("/contractors/:id", wrap(mvc.Governance.PatchContractor))

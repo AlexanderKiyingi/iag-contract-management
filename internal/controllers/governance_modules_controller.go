@@ -298,6 +298,7 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 			"requisitionId": rq.ID, "no": rq.No, "contractId": created.ID, "contractNumber": created.Number,
 			"contractor": created.Contractor, "value": created.Value, "currency": contractCurrency(created.Currency),
 			"pmProjectId": created.PMProjectID,
+			"partyId":     g.contractorPartyID(r.Context(), created.ContractorID),
 		}, rq.No)
 	}
 	views.JSON(w, http.StatusCreated, created)
