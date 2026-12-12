@@ -27,8 +27,10 @@ func startProcurementOutcomeConsumer(ctx context.Context, pg *persistence.Postgr
 		slog.Warn("KAFKA_BROKERS unset — procurement outcome consumer not started; governance requisitions will stay awaiting procurement approval")
 		return
 	}
+	store := persistence.NewGovStore(pg.Pool)
 	h := &consumer.Handler{
-		Store:            persistence.NewGovStore(pg.Pool),
+		Store:            store,
+		Suppliers:        store,
 		DefaultRecipient: events.DefaultNotifyRecipient,
 	}
 	if bus.Enabled() {

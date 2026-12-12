@@ -17,7 +17,7 @@ import (
 
 const contractorCols = `id, name, contact, COALESCE(platform_user_id,'') AS platform_user_id, ` +
 	`COALESCE(user_email,'') AS user_email, company, code, username, type, address, phone, ` +
-	`email, payment_details, trade, status, notes, attachments, created_at, updated_at`
+	`email, payment_details, trade, status, notes, attachments, party_id, created_at, updated_at`
 
 func (s *GovStore) ListContractors(ctx context.Context) ([]models.GovContractor, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+contractorCols+` FROM gov_contractors ORDER BY name`)
@@ -50,13 +50,13 @@ func (s *GovStore) CreateContractor(ctx context.Context, c models.GovContractor)
 		INSERT INTO gov_contractors (
 			id, name, contact, platform_user_id, user_email,
 			company, code, username, type, address, phone, email,
-			payment_details, trade, status, notes, attachments)
+			payment_details, trade, status, notes, attachments, party_id)
 		VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),
-			$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE(NULLIF($15,''),'Active'),$16,$17)
+			$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE(NULLIF($15,''),'Active'),$16,$17,$18)
 		RETURNING `+contractorCols,
 		c.ID, c.Name, c.Contact, c.PlatformUserID, c.UserEmail,
 		c.Company, c.Code, c.Username, c.Type, c.Address, c.Phone, c.Email,
-		c.PaymentDetails, c.Trade, c.Status, c.Notes, c.Attachments)
+		c.PaymentDetails, c.Trade, c.Status, c.Notes, c.Attachments, c.PartyID)
 	return scanContractor(row)
 }
 
@@ -80,11 +80,11 @@ func (s *GovStore) UpdateContractor(ctx context.Context, c models.GovContractor)
 			user_email=NULLIF($5,''), company=$6, code=$7, username=$8, type=$9,
 			address=$10, phone=$11, email=$12, payment_details=$13, trade=$14,
 			status=COALESCE(NULLIF($15,''),'Active'), notes=$16, attachments=$17,
-			updated_at=NOW()
+			party_id=$18, updated_at=NOW()
 		WHERE id=$1 RETURNING `+contractorCols,
 		c.ID, c.Name, c.Contact, c.PlatformUserID, c.UserEmail,
 		c.Company, c.Code, c.Username, c.Type, c.Address, c.Phone, c.Email,
-		c.PaymentDetails, c.Trade, c.Status, c.Notes, c.Attachments)
+		c.PaymentDetails, c.Trade, c.Status, c.Notes, c.Attachments, c.PartyID)
 	cc, err := scanContractor(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -109,7 +109,7 @@ func scanContractor(row pgx.Row) (*models.GovContractor, error) {
 		&c.ID, &c.Name, &c.Contact, &c.PlatformUserID, &c.UserEmail,
 		&c.Company, &c.Code, &c.Username, &c.Type, &c.Address, &c.Phone, &c.Email,
 		&c.PaymentDetails, &c.Trade, &c.Status, &c.Notes, &c.Attachments,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.PartyID, &c.CreatedAt, &c.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}

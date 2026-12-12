@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
@@ -28,6 +29,35 @@ func (g *GovernanceController) ListContractors(w http.ResponseWriter, r *http.Re
 		return
 	}
 	views.JSON(w, http.StatusOK, map[string]any{"items": list})
+}
+
+// ListSupplierParties is the supplier master (mirrored from
+// party.vendor.upserted) for linking a contractor to a supplier; ?q= filters
+// by name or code.
+func (g *GovernanceController) ListSupplierParties(w http.ResponseWriter, r *http.Request) {
+	if !requirePerm(r.Context(), g.model, w, "contractors.read") {
+		return
+	}
+	list, err := g.gov.ListSupplierParties(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		views.WriteError(w, err)
+		return
+	}
+	views.JSON(w, http.StatusOK, map[string]any{"items": list})
+}
+
+// validPartyID accepts an empty value (unlinked) or a UUID, the platform's
+// party id. Anything else is refused with 400.
+func validPartyID(w http.ResponseWriter, raw string) (string, bool) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", true
+	}
+	if _, err := uuid.Parse(v); err != nil {
+		views.Error(w, http.StatusBadRequest, "partyId must be a supplier party id (UUID)")
+		return "", false
+	}
+	return strings.ToLower(v), true
 }
 
 func (g *GovernanceController) GetContractor(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +84,12 @@ func (g *GovernanceController) CreateContractor(w http.ResponseWriter, r *http.R
 		views.Error(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	partyID, ok := validPartyID(w, in.PartyID)
+	if !ok {
+		return
+	}
 	created, err := g.gov.CreateContractor(r.Context(), models.GovContractor{
+		PartyID:        partyID,
 		ID:             models.NewGovID("CON"),
 		Name:           strings.TrimSpace(in.Name),
 		Contact:        in.Contact,
@@ -143,6 +178,13 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		return
 	}
 	p.ApplyTo(existing)
+	if p.PartyID != nil {
+		partyID, ok := validPartyID(w, *p.PartyID)
+		if !ok {
+			return
+		}
+		existing.PartyID = partyID
+	}
 	existing.PlatformUserID = strings.TrimSpace(existing.PlatformUserID)
 	existing.UserEmail = strings.TrimSpace(existing.UserEmail)
 	updated, err := g.gov.UpdateContractor(r.Context(), *existing)

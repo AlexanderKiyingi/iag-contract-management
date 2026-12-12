@@ -239,10 +239,11 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		if g.events == nil || !(authorized || paid) {
 			return nil
 		}
-		var contractor, number, currency, department, pmProjectID string
+		var contractor, number, currency, department, pmProjectID, partyID string
 		if c, cerr := g.gov.GetContract(ctx, updated.ContractID); cerr == nil {
 			contractor, number, currency = c.Contractor, c.Number, c.Currency
 			department, pmProjectID = c.Department, c.PMProjectID
+			partyID = g.contractorPartyID(ctx, c.ContractorID)
 		}
 		// The contract's own currency. Without it finance booked every contract
 		// payable as UGX, so a payment on a USD contract became the same number
@@ -254,6 +255,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"contractor": contractor, "milestoneId": updated.MilestoneID,
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
 				"currency": currency, "department": department, "pmProjectId": pmProjectID,
+				"partyId": partyID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -263,6 +265,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
 				"currency": currency, "department": department, "pmProjectId": pmProjectID,
+				"partyId": partyID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -574,4 +577,16 @@ func contractCurrency(c string) string {
 		return c
 	}
 	return "UGX"
+}
+
+// contractorPartyID is the supplier party a contractor is linked to, or "".
+func (g *GovernanceController) contractorPartyID(ctx context.Context, contractorID string) string {
+	if strings.TrimSpace(contractorID) == "" {
+		return ""
+	}
+	ct, err := g.gov.GetContractor(ctx, contractorID)
+	if err != nil || ct == nil {
+		return ""
+	}
+	return ct.PartyID
 }
