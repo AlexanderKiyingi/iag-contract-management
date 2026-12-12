@@ -12,6 +12,7 @@ package persistence_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -43,6 +44,16 @@ func govTestStore(t *testing.T) (*persistence.GovStore, context.Context, func())
 		}
 	}
 	return persistence.NewGovStore(pg.Pool), ctx, func() { pg.Close(); cancel() }
+}
+
+// testApprover is a signer holding every stage permission. Each workflow step
+// in these tests is signed by a different name: consecutive stages by one
+// person are refused by segregation of duties.
+func testApprover(name string) models.GovActor {
+	return models.GovActor{
+		ID: name, Email: name, DisplayName: name, Roles: []string{"tester"},
+		HasPerm: func(string) bool { return true },
+	}
 }
 
 func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
@@ -89,7 +100,7 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 	stored, _ := gs.GetPayment(ctx, p.ID)
 	var authorizedAt int
 	for i := 1; i <= 4; i++ {
-		_, authorized, paid, aerr := stored.Advance("approver", "now")
+		_, authorized, paid, aerr := stored.Advance(testApprover(fmt.Sprintf("approver-%d", i)), "now")
 		if aerr != nil {
 			t.Fatalf("payment advance %d: %v", i, aerr)
 		}
@@ -113,14 +124,14 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 
 	// --- Variation workflow: 4 approvals then contract value adjusts ---
 	v := models.NewVariation(models.NewGovID("GVAR"), c.ID, "VO-1", "Extra works",
-		5_000_000, 14, "scope add", "client request", "schedule", "pm", "now")
+		5_000_000, 14, "scope add", "client request", "schedule", testApprover("pm"), "now")
 	if _, err := gs.CreateVariation(ctx, v); err != nil {
 		t.Fatalf("CreateVariation: %v", err)
 	}
 	sv, _ := gs.GetVariation(ctx, v.ID)
 	var approved bool
 	for i := 1; i <= 4 && !approved; i++ {
-		a, aerr := sv.Advance("approver", "now")
+		a, aerr := sv.Advance(testApprover(fmt.Sprintf("approver-%d", i)), "now")
 		if aerr != nil {
 			t.Fatalf("variation advance %d: %v", i, aerr)
 		}
@@ -141,12 +152,12 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 	}
 
 	// --- Requisition ---
-	r := models.NewRequisition(models.NewGovID("GREQ"), "REQ-1", "Buy rebar", 8_000_000, "pm", "now")
+	r := models.NewRequisition(models.NewGovID("GREQ"), "REQ-1", "Buy rebar", 8_000_000, testApprover("pm"), "now")
 	if _, err := gs.CreateRequisition(ctx, r); err != nil {
 		t.Fatalf("CreateRequisition: %v", err)
 	}
 	sr, _ := gs.GetRequisition(ctx, "REQ-1")
-	if _, err := sr.Advance("dept", "now"); err != nil {
+	if _, err := sr.Advance(testApprover("dept"), "now"); err != nil {
 		t.Fatalf("requisition advance: %v", err)
 	}
 	if _, err := gs.UpdateRequisition(ctx, *sr); err != nil {

@@ -102,6 +102,91 @@ and/or consumer wiring — out of scope for the current contract-management v1 A
 Login and token refresh live on authentication:
 `POST /api/v1/authentication/oauth/token`.
 
+## Governance approval desk matrix
+
+The three governance workflows walk chains on the shared `approvalchain`
+engine. Since migration 026 the chains are database data —
+`contracts.gov_approval_chains` (chain flags) and `contracts.gov_approval_desks`
+(one row per stage) — loaded at boot and on reload. Each stage requires its own
+permission: the module permission (`payments.update`, `variations.update`,
+`requisitions.update`) is still checked first, but no longer signs a stage on
+its own.
+
+| Chain | Stages (desk key = stored `step`) | Terminal |
+|-------|-----------------------------------|----------|
+| `gov.payment` | PM Approval → Finance Review → Payment Authorization → Paid | Paid |
+| `gov.variation` | Project Manager → Department Head → Procurement → Management | Approved |
+| `gov.requisition` | Project Manager → Department Head → Finance → Management | Approved |
+
+Seeded per desk: `role_patterns '{.+}'` (any group — the permission is the role
+check), `allow_requester TRUE`, `min_value 0`; per chain
+`no_successive_approver TRUE`. The first stage of a variation/requisition is
+recorded against the raiser at creation, so its permission is only needed if
+an admin re-cuts the chain.
+
+**Permissions — grant these in auth before deploying**, or only admins can
+sign stages (they register automatically at boot, ungranted):
+
+| Permission | Signs |
+|------------|-------|
+| `contracts.approve_payment_pm_approval` | Payment — PM Approval |
+| `contracts.approve_payment_finance_review` | Payment — Finance Review |
+| `contracts.approve_payment_payment_authorization` | Payment — Payment Authorization (emits `contracts.payment.authorized`) |
+| `contracts.approve_payment_paid` | Payment — Paid |
+| `contracts.approve_variation_project_manager` | Variation — Project Manager |
+| `contracts.approve_variation_department_head` | Variation — Department Head |
+| `contracts.approve_variation_procurement` | Variation — Procurement |
+| `contracts.approve_variation_management` | Variation — Management |
+| `contracts.approve_requisition_project_manager` | Requisition — Project Manager |
+| `contracts.approve_requisition_department_head` | Requisition — Department Head |
+| `contracts.approve_requisition_finance` | Requisition — Finance |
+| `contracts.approve_requisition_management` | Requisition — Management |
+| `contracts.manage_approval_chains` | The admin API below |
+
+Naming rule: `contracts.approve_<chain>_<stage in snake_case>`.
+
+Rules enforced on `POST …/advance` and `…/reject`:
+
+- **Signer = the verified session.** Identity is the token email, else its
+  subject; `by` records the display name and `byId` the identity. A `by` field
+  in the request body is ignored (logged when it names someone else). A
+  session with neither email nor subject gets 403.
+- **Per stage:** the caller's groups (plus coarse role) must match one of the
+  desk's role patterns and the caller must hold its `requiredPerm`. Reject
+  needs the same as advance. Refusal → 403 naming the stage and permission.
+- **Segregation of duties:** whoever signed the previous stage cannot sign
+  this one (`no_successive_approver`). Steps with `byId` compare on identity;
+  older steps (display name only) are compared against the caller's email,
+  display name and user id. A desk with `allow_requester FALSE` refuses the
+  raiser of a variation/requisition.
+- **Admins** (`admin`/`super_admin`) bypass role patterns and stage
+  permissions, never segregation of duties.
+- Only a pending document can be rejected (else 422).
+
+Admin API (all `contracts.manage_approval_chains`; admins bypass):
+
+| Method | Path | |
+|--------|------|-|
+| GET | `/v1/governance/approval-chains` | `items` = stored matrix, `live` = what this instance enforces |
+| GET | `/v1/governance/approval-chains/:chain` | One stored chain |
+| PUT | `/v1/governance/approval-chains/:chain` | Replace the chain: `{label?, noSuccessiveApprover?, terminalLabel?, desks:[{desk, label?, rolePatterns?, requiredPerm, minValue?, allowRequester}]}` |
+| POST | `/v1/governance/approval-chains/reload` | Re-read the stored matrix into this instance |
+
+PUT validates by compiling the chain into an engine registry before writing
+(400 on: unknown chain, blank/duplicate desk, empty or uncatalogued
+`requiredPerm`, bad regex, `minValue ≠ 0`, changed terminal label, too few
+desks, a payment chain without `Payment Authorization`). Changing the desk
+*sequence* (add/remove/rename/reorder) is refused with 409 while any document
+of the chain is in flight (payments not `Paid`, variations `Pending`,
+requisitions `Pending Approval`); labels, role patterns, permissions and flags
+can change any time and apply from the next action. The edit is live on the
+instance that served it at once; other replicas need `POST …/reload` (or a
+restart).
+
+If the stored matrix cannot be read or is invalid at boot, the service logs an
+error and enforces the built-in matrix, which is identical to the seed and
+equally strict — never an any-role fallback.
+
 ## Local development
 
 ```bash

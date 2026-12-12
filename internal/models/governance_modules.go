@@ -7,9 +7,6 @@ import (
 
 // ---------------- Requisitions ----------------
 
-// RequisitionStages is the pre-contract approval chain.
-var RequisitionStages = []string{"Project Manager", "Department Head", "Finance", "Management"}
-
 // GovRequisitionPatch corrects a requisition's own description. As with
 // GovVariationPatch, status/stage/approvals and linkedContract are absent: the
 // chain routes own them.
@@ -71,64 +68,42 @@ const (
 
 // NewRequisition opens a requisition with the raiser recorded as the first
 // (Project Manager) approval.
-func NewRequisition(id, no, title string, est int64, raisedBy, date string) GovRequisition {
-	app := make([]VariationApproval, len(RequisitionStages))
-	for i, s := range RequisitionStages {
-		app[i] = VariationApproval{Step: s}
-	}
-	app[0] = VariationApproval{Step: RequisitionStages[0], By: raisedBy, Date: date}
+func NewRequisition(id, no, title string, est int64, raisedBy GovActor, date string) GovRequisition {
+	chain, _ := GovernanceChain(ChainGovRequisition)
+	app := approvalSlots(chain)
+	app[0] = VariationApproval{Step: chain.Desks[0].Desk, By: raisedBy.StoredName(), ByID: raisedBy.ID, Date: date}
 	return GovRequisition{
 		ID: id, No: no, Title: title, Estimate: est,
 		Status: "Pending Approval", Stage: 1, Approvals: app, Docs: []GovDoc{},
 	}
 }
 
-// Advance records the next approval; returns true once fully approved.
-func (rq *GovRequisition) Advance(by, date string) (approved bool, err error) {
+// Advance records the next approval as actor; returns true once fully approved.
+func (rq *GovRequisition) Advance(a GovActor, date string) (approved bool, err error) {
 	if rq.Status != "Pending Approval" {
 		return false, ErrWorkflowComplete
 	}
-	if len(rq.Approvals) < len(RequisitionStages) {
-		rq.Approvals = make([]VariationApproval, len(RequisitionStages))
-		for i, s := range RequisitionStages {
-			rq.Approvals[i].Step = s
-		}
-	}
-	if rq.Stage >= len(RequisitionStages) {
-		rq.Status = "Approved"
-		return true, nil
-	}
-	// Sequencing and segregation of duties are the shared engine's — see
-	// governance_chains.go.
-	completed, _, err := govAdvance("gov.requisition", "", rq.Stage, variationSteps(rq.Approvals), by)
+	approved, err = advanceApprovals(ChainGovRequisition, &rq.Stage, &rq.Approvals, a, date)
 	if err != nil {
 		return false, err
 	}
-	rq.Approvals[completed] = VariationApproval{Step: RequisitionStages[completed], By: by, Date: date}
-	rq.Stage++
-	if rq.Stage >= len(RequisitionStages) {
+	if approved {
 		rq.Status = "Approved"
-		return true, nil
 	}
-	return false, nil
+	return approved, nil
 }
 
 // Reject declines the requisition at the stage it has reached — see
 // GovVariation.Reject.
-func (rq *GovRequisition) Reject(by, date, reason string) {
+func (rq *GovRequisition) Reject(a GovActor, date, reason string) error {
+	if rq.Status != "Pending Approval" {
+		return ErrWorkflowComplete
+	}
+	if err := rejectApprovals(ChainGovRequisition, rq.Stage, rq.Approvals, a, date, reason); err != nil {
+		return err
+	}
 	rq.Status = "Rejected"
-	at := rq.Stage
-	if at >= len(rq.Approvals) {
-		at = len(rq.Approvals) - 1
-	}
-	if at < 0 {
-		return
-	}
-	step := rq.Approvals[at].Step
-	if step == "" && at < len(RequisitionStages) {
-		step = RequisitionStages[at]
-	}
-	rq.Approvals[at] = VariationApproval{Step: step, By: by, Date: date, Note: reason}
+	return nil
 }
 
 type RequisitionInput struct {

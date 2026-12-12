@@ -113,7 +113,7 @@ func (g *GovernanceController) AddContractDoc(w http.ResponseWriter, r *http.Req
 		doc.Date = nowStamp()
 	}
 	if doc.UploadedBy == "" {
-		doc.UploadedBy = g.actor(r, "")
+		doc.UploadedBy = g.actor(r)
 	}
 	c.Documents = append(c.Documents, doc)
 	updated, err := g.gov.UpdateContract(r.Context(), *c)

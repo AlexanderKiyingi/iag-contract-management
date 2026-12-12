@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -61,7 +60,7 @@ func (g *GovernanceController) CreateRequisition(w http.ResponseWriter, r *http.
 		}
 		no = gen
 	}
-	rq := models.NewRequisition(models.NewGovID("GREQ"), no, strings.TrimSpace(in.Title), in.Estimate, g.actor(r, ""), nowStamp())
+	rq := models.NewRequisition(models.NewGovID("GREQ"), no, strings.TrimSpace(in.Title), in.Estimate, g.raiser(r), nowStamp())
 	rq.Department, rq.Requester, rq.Type = in.Department, in.Requester, in.Type
 	rq.ProcurementMethod, rq.Supplier, rq.BudgetCode = in.ProcurementMethod, in.Supplier, in.BudgetCode
 	rq.Urgency, rq.Justification = in.Urgency, in.Justification
@@ -90,13 +89,12 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 	}
 	var in models.WorkflowActionInput
 	_ = decodeJSON(r, &in)
-	approved, aerr := rq.Advance(g.actor(r, in.By), nowStamp())
-	if errors.Is(aerr, models.ErrSelfSuccession) {
-		views.Error(w, http.StatusForbidden, aerr.Error())
+	who, ok := g.approver(w, r, in.By)
+	if !ok {
 		return
 	}
-	if aerr != nil {
-		views.Error(w, http.StatusUnprocessableEntity, "requisition is not pending approval")
+	approved, aerr := rq.Advance(who, nowStamp())
+	if writeStageErr(w, aerr, "requisition is not pending approval") {
 		return
 	}
 	updated, err := g.gov.UpdateRequisition(r.Context(), *rq)
@@ -224,7 +222,13 @@ func (g *GovernanceController) RejectRequisition(w http.ResponseWriter, r *http.
 		views.Error(w, http.StatusBadRequest, "a reason is required to reject a requisition")
 		return
 	}
-	rq.Reject(g.actor(r, in.By), nowStamp(), reason)
+	who, ok := g.approver(w, r, in.By)
+	if !ok {
+		return
+	}
+	if writeStageErr(w, rq.Reject(who, nowStamp(), reason), "requisition is not pending approval") {
+		return
+	}
 	updated, err := g.gov.UpdateRequisition(r.Context(), *rq)
 	if err != nil {
 		views.WriteError(w, err)
@@ -271,7 +275,7 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 		Type: rq.Type, Department: rq.Department, Value: rq.Estimate, Status: models.GovDraft,
 		PMProjectID: rq.PMProjectID, // inherit the requisition's parent PM project
 		Documents:   rq.Docs,
-		Activity:    []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r, ""), Action: "Created from requisition " + rq.No}},
+		Activity:    []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), Action: "Created from requisition " + rq.No}},
 	}
 	created, err := g.gov.CreateContract(r.Context(), contract)
 	if err != nil {

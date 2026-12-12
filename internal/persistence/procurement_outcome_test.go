@@ -11,7 +11,7 @@ func TestRequisitionProcurementOutcome(t *testing.T) {
 	gs, ctx, cleanup := govTestStore(t)
 	defer cleanup()
 
-	rq := models.NewRequisition(models.NewGovID("GRQ"), "REQ-PO-1", "Survey works", 12_000_000, "pm@iag.test", "2026-12-10")
+	rq := models.NewRequisition(models.NewGovID("GRQ"), "REQ-PO-1", "Survey works", 12_000_000, testApprover("pm@iag.test"), "2026-12-10")
 	created, err := gs.CreateRequisition(ctx, rq)
 	if err != nil {
 		t.Fatal(err)

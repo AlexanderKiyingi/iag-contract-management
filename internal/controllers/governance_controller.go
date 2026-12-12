@@ -275,7 +275,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated)
 	if statusChanged {
 		g.postContractSystem(updated.ID,
-			"Status changed: "+string(prevStatus)+" → "+string(updated.Status)+" (by "+g.actor(r, "")+")")
+			"Status changed: "+string(prevStatus)+" → "+string(updated.Status)+" (by "+g.actor(r)+")")
 	}
 	views.JSON(w, http.StatusOK, updated)
 }

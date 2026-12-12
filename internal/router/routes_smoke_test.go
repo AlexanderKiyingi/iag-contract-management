@@ -53,6 +53,14 @@ func TestGovernanceRoutePatternsRegister(t *testing.T) {
 	gov.DELETE("/valuations/:id", h)
 	gov.GET("/summary", h)
 
+	// Approval desk matrix.
+	gov.GET("/approval-rules", h)
+	gov.GET("/approval-rules/resolve", h)
+	gov.GET("/approval-chains", h)
+	gov.POST("/approval-chains/reload", h)
+	gov.GET("/approval-chains/:chain", h)
+	gov.PUT("/approval-chains/:chain", h)
+
 	if len(r.Routes()) == 0 {
 		t.Fatal("no routes registered")
 	}

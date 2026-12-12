@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,12 +13,9 @@ import (
 	"github.com/alvor-technologies/iag-contract-management/internal/views"
 )
 
-// actor resolves the acting principal: an explicit body override, else the
-// session display name/email, else "system".
-func (g *GovernanceController) actor(r *http.Request, override string) string {
-	if s := strings.TrimSpace(override); s != "" {
-		return s
-	}
+// actor is the session's display name/email, else "system" — the name
+// recorded on activity entries. It never reads the request body.
+func (g *GovernanceController) actor(r *http.Request) string {
 	sess := g.model.SessionFromRequest(r.Context())
 	if sess.DisplayName != "" {
 		return sess.DisplayName
@@ -26,6 +24,55 @@ func (g *GovernanceController) actor(r *http.Request, override string) string {
 		return sess.Email
 	}
 	return "system"
+}
+
+// approver is the verified session as a governance signer.
+//
+// The body's `by` is never an identity. It used to be: a caller could name
+// anyone and sign as them, which defeated the rule that whoever cleared the
+// previous stage may not clear the next. It is still accepted (older clients
+// send it) and ignored; a value naming someone other than the session is
+// logged. A session with no email or user id cannot sign at all, rather than
+// signing as "system" — which the segregation rules exempt.
+func (g *GovernanceController) approver(w http.ResponseWriter, r *http.Request, claimedBy string) (models.GovActor, bool) {
+	a := models.GovActorFromSession(g.model.SessionFromRequest(r.Context()))
+	if a.Anonymous() {
+		views.Error(w, http.StatusForbidden, "your session carries no email or user id, so it cannot sign an approval stage")
+		return a, false
+	}
+	if c := strings.TrimSpace(claimedBy); c != "" && !a.Matches(c) {
+		slog.Warn("governance: ignoring body 'by' that names someone other than the session",
+			"by", c, "session", a.ID, "path", r.URL.Path)
+	}
+	return a, true
+}
+
+// raiser is the session as the raiser of a new variation/requisition. Unlike
+// approver it tolerates an anonymous session, recorded as "system", as before.
+func (g *GovernanceController) raiser(r *http.Request) models.GovActor {
+	a := models.GovActorFromSession(g.model.SessionFromRequest(r.Context()))
+	if a.Anonymous() && a.DisplayName == "" {
+		a.DisplayName = "system"
+	}
+	return a
+}
+
+// writeStageErr writes a refused stage action. Returns false when err is nil.
+func writeStageErr(w http.ResponseWriter, err error, completeMsg string) bool {
+	var sf *models.StageForbiddenError
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &sf):
+		views.Error(w, http.StatusForbidden, sf.Error())
+	case errors.Is(err, models.ErrSelfSuccession), errors.Is(err, models.ErrSelfApproval):
+		views.Error(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, models.ErrReasonRequired):
+		views.Error(w, http.StatusBadRequest, err.Error())
+	default:
+		views.Error(w, http.StatusUnprocessableEntity, completeMsg)
+	}
+	return true
 }
 
 // ----- Payments -----
@@ -169,14 +216,12 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 	}
 	var in models.WorkflowActionInput
 	_ = decodeJSON(r, &in)
-
-	_, authorized, paid, aerr := p.Advance(g.actor(r, in.By), nowStamp())
-	if errors.Is(aerr, models.ErrSelfSuccession) {
-		views.Error(w, http.StatusForbidden, aerr.Error())
+	who, ok := g.approver(w, r, in.By)
+	if !ok {
 		return
 	}
-	if aerr != nil {
-		views.Error(w, http.StatusUnprocessableEntity, "payment already fully processed")
+	_, authorized, paid, aerr := p.Advance(who, nowStamp())
+	if writeStageErr(w, aerr, "payment already fully processed") {
 		return
 	}
 	// The stage advance and the events it triggers commit together. The
@@ -236,7 +281,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if authorized {
-		g.postContractSystem(updated.ContractID, "Payment authorized (by "+g.actor(r, in.By)+")")
+		g.postContractSystem(updated.ContractID, "Payment authorized (by "+who.StoredName()+")")
 	}
 	if paid {
 		g.postContractSystem(updated.ContractID, "Payment marked paid")
@@ -308,7 +353,7 @@ func (g *GovernanceController) CreateVariation(w http.ResponseWriter, r *http.Re
 		return
 	}
 	v := models.NewVariation(models.NewGovID("GVAR"), c.ID, strings.TrimSpace(in.Number), strings.TrimSpace(in.Title),
-		in.Amount, in.ExtensionDays, in.Description, in.Reason, in.Impact, g.actor(r, ""), nowStamp())
+		in.Amount, in.ExtensionDays, in.Description, in.Reason, in.Impact, g.raiser(r), nowStamp())
 	created, err := g.gov.CreateVariation(r.Context(), v)
 	if err != nil {
 		views.WriteError(w, err)
@@ -329,13 +374,12 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 	}
 	var in models.WorkflowActionInput
 	_ = decodeJSON(r, &in)
-	approved, aerr := v.Advance(g.actor(r, in.By), nowStamp())
-	if errors.Is(aerr, models.ErrSelfSuccession) {
-		views.Error(w, http.StatusForbidden, aerr.Error())
+	who, ok := g.approver(w, r, in.By)
+	if !ok {
 		return
 	}
-	if aerr != nil {
-		views.Error(w, http.StatusUnprocessableEntity, "variation is not pending")
+	approved, aerr := v.Advance(who, nowStamp())
+	if writeStageErr(w, aerr, "variation is not pending") {
 		return
 	}
 	updated, err := g.gov.UpdateVariation(r.Context(), *v)
@@ -498,7 +542,13 @@ func (g *GovernanceController) RejectVariation(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "a reason is required to reject a variation")
 		return
 	}
-	v.Reject(g.actor(r, in.By), nowStamp(), reason)
+	who, ok := g.approver(w, r, in.By)
+	if !ok {
+		return
+	}
+	if writeStageErr(w, v.Reject(who, nowStamp(), reason), "variation is not pending") {
+		return
+	}
 	updated, err := g.gov.UpdateVariation(r.Context(), *v)
 	if err != nil {
 		views.WriteError(w, err)

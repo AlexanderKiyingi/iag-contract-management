@@ -179,6 +179,13 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.POST("/approval-rules", wrap(mvc.Governance.UpsertApprovalRule))
 	gov.DELETE("/approval-rules/:id", wrap(mvc.Governance.DeleteApprovalRule))
 
+	// Approval desk matrix (migration 026): per-stage role patterns and
+	// permissions for the payment / variation / requisition chains.
+	gov.GET("/approval-chains", wrap(mvc.Governance.ListApprovalChains))
+	gov.POST("/approval-chains/reload", wrap(mvc.Governance.ReloadApprovalChains))
+	gov.GET("/approval-chains/:chain", wrap(mvc.Governance.GetApprovalChain))
+	gov.PUT("/approval-chains/:chain", wrap(mvc.Governance.PutApprovalChain))
+
 	gov.GET("/templates", wrap(mvc.Governance.ListTemplates))
 	gov.POST("/templates", wrap(mvc.Governance.UpsertTemplate))
 	gov.DELETE("/templates/:id", wrap(mvc.Governance.DeleteTemplate))

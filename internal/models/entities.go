@@ -199,6 +199,9 @@ type Session struct {
 	// UserID is the platform user identity (JWT subject), used to scope a
 	// logged-in contractor to their linked governance contractor.
 	UserID string `json:"-"`
+	// Groups are the platform groups from the token; governance approval desks
+	// match their role patterns against these.
+	Groups []string `json:"-"`
 }
 
 type BootstrapResponse struct {
