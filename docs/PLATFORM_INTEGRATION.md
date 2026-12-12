@@ -62,6 +62,8 @@ Fields that tie these to the other services:
 | `contracts.payment.authorized` / `.paid` | `paymentId`, `contractId`, `contractNumber`, `contractor`, `currency`, `department`, `pmProjectId` |
 | `contracts.variation.approved` | `variationId`, `contractId`, `contractNumber`, `amount`, `contractValue` (after the variation), `currency`, `pmProjectId` |
 
+Governance contracts tied to a project also publish `contracts.contract.created` / `.updated` / `.status_changed` / `.deleted` with `no`, `name`, `status`, `pmProjectId`, `contractId`, `value` and `currency`, which PM uses to link the contract to the project.
+
 `pmProjectId` is empty when the contract or requisition has no Project Management project.
 
 ### Consumed (group `iag.contract-management.commercial`, dedupe `contracts.processed_events`)
