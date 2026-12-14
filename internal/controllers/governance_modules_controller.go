@@ -71,6 +71,9 @@ func (g *GovernanceController) CreateRequisition(w http.ResponseWriter, r *http.
 	if rq.Urgency == "" {
 		rq.Urgency = "Medium"
 	}
+	if g.refuseClosedBudget(w, r, rq.BudgetCode) {
+		return
+	}
 	created, err := g.gov.CreateRequisition(r.Context(), rq)
 	if err != nil {
 		views.WriteError(w, err)
@@ -187,7 +190,10 @@ func (g *GovernanceController) PatchRequisition(w http.ResponseWriter, r *http.R
 	if p.Estimate != nil {
 		req.Estimate = *p.Estimate
 	}
-	if p.BudgetCode != nil {
+	if p.BudgetCode != nil && strings.TrimSpace(*p.BudgetCode) != strings.TrimSpace(req.BudgetCode) {
+		if g.refuseClosedBudget(w, r, *p.BudgetCode) {
+			return
+		}
 		req.BudgetCode = *p.BudgetCode
 	}
 	if p.Urgency != nil {
@@ -637,7 +643,12 @@ func (g *GovernanceController) UpsertBudget(w http.ResponseWriter, r *http.Reque
 		views.Error(w, http.StatusBadRequest, "code is required")
 		return
 	}
-	out, err := g.gov.UpsertBudget(r.Context(), models.GovBudget{Code: in.Code, Name: in.Name, Owner: in.Owner, Approved: in.Approved, Committed: in.Committed, Paid: in.Paid})
+	status, ok := models.NormalizeBudgetStatus(in.Status)
+	if !ok {
+		views.Error(w, http.StatusBadRequest, "status must be Open or Closed")
+		return
+	}
+	out, err := g.gov.UpsertBudget(r.Context(), models.GovBudget{Code: in.Code, Name: in.Name, Owner: in.Owner, Approved: in.Approved, Committed: in.Committed, Paid: in.Paid, Status: status})
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -675,8 +686,13 @@ func (g *GovernanceController) PatchBudget(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	status, ok := models.NormalizeBudgetStatus(in.Status)
+	if !ok {
+		views.Error(w, http.StatusBadRequest, "status must be Open or Closed")
+		return
+	}
 	out, err := g.gov.RenameBudget(r.Context(), from, to, models.GovBudget{
-		Name: in.Name, Owner: in.Owner, Approved: in.Approved, Committed: in.Committed, Paid: in.Paid,
+		Name: in.Name, Owner: in.Owner, Approved: in.Approved, Committed: in.Committed, Paid: in.Paid, Status: status,
 	})
 	if err != nil {
 		views.WriteError(w, err)
@@ -689,10 +705,63 @@ func (g *GovernanceController) DeleteBudget(w http.ResponseWriter, r *http.Reque
 	if !requirePerm(r.Context(), g.model, w, "budgets.delete") {
 		return
 	}
-	if g.handleErr(w, g.gov.DeleteBudget(r.Context(), lastPathSegment(r))) {
+	code := lastPathSegment(r)
+	if g.handleErr(w, g.gov.DeleteBudget(r.Context(), code)) {
 		return
 	}
+	g.publishBudget(r, "contracts.budget.deleted", code, "")
 	views.NoContent(w)
+}
+
+// CloseBudget retires a budget line: it stays in the register and its totals,
+// but no requisition can be charged to it. ReopenBudget undoes that.
+func (g *GovernanceController) CloseBudget(w http.ResponseWriter, r *http.Request) {
+	g.setBudgetStatus(w, r, models.BudgetClosed, "contracts.budget.closed")
+}
+
+func (g *GovernanceController) ReopenBudget(w http.ResponseWriter, r *http.Request) {
+	g.setBudgetStatus(w, r, models.BudgetOpen, "contracts.budget.reopened")
+}
+
+func (g *GovernanceController) setBudgetStatus(w http.ResponseWriter, r *http.Request, status, event string) {
+	if !requirePerm(r.Context(), g.model, w, "budgets.update") {
+		return
+	}
+	out, changed, err := g.gov.SetBudgetStatus(r.Context(), pathSegmentAfter(r, "budgets"), status)
+	if g.handleErr(w, err) {
+		return
+	}
+	if changed {
+		g.publishBudget(r, event, out.Code, out.Status)
+	}
+	views.JSON(w, http.StatusOK, out)
+}
+
+// publishBudget tells other services a budget line was closed, reopened or
+// deleted. No service keeps a copy of contract-management budget codes today
+// (procurement receives budgetCode on contracts.requisition.approved but
+// charges its own department budget), so this is for future holders.
+func (g *GovernanceController) publishBudget(r *http.Request, event, code, status string) {
+	if g.events == nil {
+		return
+	}
+	g.events.PublishCommercial(r.Context(), event, map[string]any{"budgetCode": code, "status": status}, code)
+}
+
+// refuseClosedBudget answers 409 when a requisition is charged to a closed
+// budget line. An unknown code is left alone: budget codes on requisitions
+// are free text, and imported ones may not be in this register.
+func (g *GovernanceController) refuseClosedBudget(w http.ResponseWriter, r *http.Request, code string) bool {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return false
+	}
+	b, err := g.gov.GetBudget(r.Context(), code)
+	if err != nil || b.Status != models.BudgetClosed {
+		return false
+	}
+	views.Error(w, http.StatusConflict, "budget line "+code+" is closed; charge the requisition to an open budget line")
+	return true
 }
 
 // ---------------- Closeout ----------------

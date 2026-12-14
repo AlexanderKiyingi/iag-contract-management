@@ -142,6 +142,7 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	wasActive := contractorActive(existing.Status)
 	p.ApplyTo(existing)
 	existing.PlatformUserID = strings.TrimSpace(existing.PlatformUserID)
 	existing.UserEmail = strings.TrimSpace(existing.UserEmail)
@@ -150,16 +151,47 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		views.WriteError(w, err)
 		return
 	}
+	switch nowActive := contractorActive(updated.Status); {
+	case wasActive && !nowActive:
+		g.publishContractor(r, "contracts.contractor.deactivated", updated)
+	case !wasActive && nowActive:
+		g.publishContractor(r, "contracts.contractor.reactivated", updated)
+	}
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// contractorActive reads the free-text status: blank and "Active" are active,
+// anything else (Inactive, Suspended, Blacklisted) is not.
+func contractorActive(status string) bool {
+	s := strings.TrimSpace(status)
+	return s == "" || strings.EqualFold(s, "Active")
+}
+
+// publishContractor tells other services a contractor was retired, brought
+// back or deleted. Finance AP books contract payments under the contractor's
+// name, so it is the expected listener.
+func (g *GovernanceController) publishContractor(r *http.Request, event string, c *models.GovContractor) {
+	if g.events == nil || c == nil {
+		return
+	}
+	g.events.PublishCommercial(r.Context(), event, map[string]any{
+		"contractorId": c.ID, "name": c.Name, "company": c.Company, "code": c.Code, "status": c.Status,
+	}, c.ID)
 }
 
 func (g *GovernanceController) DeleteContractor(w http.ResponseWriter, r *http.Request) {
 	if !requirePerm(r.Context(), g.model, w, "contractors.delete") {
 		return
 	}
-	if g.handleErr(w, g.gov.DeleteContractor(r.Context(), pathSegmentAfter(r, "contractors"))) {
+	id := pathSegmentAfter(r, "contractors")
+	existing, err := g.gov.GetContractor(r.Context(), id)
+	if g.handleErr(w, err) {
 		return
 	}
+	if g.handleErr(w, g.gov.DeleteContractor(r.Context(), id)) {
+		return
+	}
+	g.publishContractor(r, "contracts.contractor.deleted", existing)
 	views.NoContent(w)
 }
 

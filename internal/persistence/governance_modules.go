@@ -412,7 +412,7 @@ func (s *GovStore) DeleteClause(ctx context.Context, id string) error {
 // ---------------- Budgets ----------------
 
 func (s *GovStore) ListBudgets(ctx context.Context) ([]models.GovBudget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT code, name, owner, approved, committed, paid, created_at, updated_at FROM gov_budgets ORDER BY code`)
+	rows, err := s.pool.Query(ctx, `SELECT code, name, owner, approved, committed, paid, status, created_at, updated_at FROM gov_budgets ORDER BY code`)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +420,7 @@ func (s *GovStore) ListBudgets(ctx context.Context) ([]models.GovBudget, error) 
 	out := []models.GovBudget{}
 	for rows.Next() {
 		var b models.GovBudget
-		if err := rows.Scan(&b.Code, &b.Name, &b.Owner, &b.Approved, &b.Committed, &b.Paid, &b.CreatedAt, &b.UpdatedAt); err != nil {
+		if err := rows.Scan(&b.Code, &b.Name, &b.Owner, &b.Approved, &b.Committed, &b.Paid, &b.Status, &b.CreatedAt, &b.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -430,14 +430,15 @@ func (s *GovStore) ListBudgets(ctx context.Context) ([]models.GovBudget, error) 
 
 func (s *GovStore) UpsertBudget(ctx context.Context, b models.GovBudget) (*models.GovBudget, error) {
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO gov_budgets (code, name, owner, approved, committed, paid)
-		VALUES ($1,$2,$3,$4,$5,$6)
+		INSERT INTO gov_budgets (code, name, owner, approved, committed, paid, status)
+		VALUES ($1,$2,$3,$4,$5,$6,COALESCE(NULLIF($7,''),'Open'))
 		ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, owner=EXCLUDED.owner, approved=EXCLUDED.approved,
-			committed=EXCLUDED.committed, paid=EXCLUDED.paid, updated_at=NOW()
-		RETURNING code, name, owner, approved, committed, paid, created_at, updated_at`,
-		b.Code, b.Name, b.Owner, b.Approved, b.Committed, b.Paid)
+			committed=EXCLUDED.committed, paid=EXCLUDED.paid,
+			status=COALESCE(NULLIF($7,''), gov_budgets.status), updated_at=NOW()
+		RETURNING code, name, owner, approved, committed, paid, status, created_at, updated_at`,
+		b.Code, b.Name, b.Owner, b.Approved, b.Committed, b.Paid, b.Status)
 	var out models.GovBudget
-	if err := row.Scan(&out.Code, &out.Name, &out.Owner, &out.Approved, &out.Committed, &out.Paid, &out.CreatedAt, &out.UpdatedAt); err != nil {
+	if err := row.Scan(&out.Code, &out.Name, &out.Owner, &out.Approved, &out.Committed, &out.Paid, &out.Status, &out.CreatedAt, &out.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -460,12 +461,12 @@ func (s *GovStore) RenameBudget(ctx context.Context, from, to string, b models.G
 
 	row := tx.QueryRow(ctx, `
 		UPDATE gov_budgets SET code=$2, name=$3, owner=$4, approved=$5, committed=$6, paid=$7,
-			updated_at=NOW()
+			status=COALESCE(NULLIF($8,''), status), updated_at=NOW()
 		WHERE code=$1
-		RETURNING code, name, owner, approved, committed, paid, created_at, updated_at`,
-		from, to, b.Name, b.Owner, b.Approved, b.Committed, b.Paid)
+		RETURNING code, name, owner, approved, committed, paid, status, created_at, updated_at`,
+		from, to, b.Name, b.Owner, b.Approved, b.Committed, b.Paid, b.Status)
 	var out models.GovBudget
-	if err := row.Scan(&out.Code, &out.Name, &out.Owner, &out.Approved, &out.Committed, &out.Paid,
+	if err := row.Scan(&out.Code, &out.Name, &out.Owner, &out.Approved, &out.Committed, &out.Paid, &out.Status,
 		&out.CreatedAt, &out.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrGovNotFound
@@ -485,10 +486,10 @@ func (s *GovStore) RenameBudget(ctx context.Context, from, to string, b models.G
 }
 
 func (s *GovStore) GetBudget(ctx context.Context, code string) (*models.GovBudget, error) {
-	row := s.pool.QueryRow(ctx, `SELECT code, name, owner, approved, committed, paid, created_at, updated_at
+	row := s.pool.QueryRow(ctx, `SELECT code, name, owner, approved, committed, paid, status, created_at, updated_at
 		FROM gov_budgets WHERE code=$1`, code)
 	var b models.GovBudget
-	if err := row.Scan(&b.Code, &b.Name, &b.Owner, &b.Approved, &b.Committed, &b.Paid,
+	if err := row.Scan(&b.Code, &b.Name, &b.Owner, &b.Approved, &b.Committed, &b.Paid, &b.Status,
 		&b.CreatedAt, &b.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrGovNotFound
@@ -531,6 +532,24 @@ func (s *GovStore) DeleteBudget(ctx context.Context, code string) error {
 	return tx.Commit(ctx)
 }
 
+// SetBudgetStatus closes or reopens a budget line without touching its
+// figures. changed is false when it already had that status.
+func (s *GovStore) SetBudgetStatus(ctx context.Context, code, status string) (*models.GovBudget, bool, error) {
+	before, err := s.GetBudget(ctx, code)
+	if err != nil {
+		return nil, false, err
+	}
+	if before.Status == status {
+		return before, false, nil
+	}
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE gov_budgets SET status=$2, updated_at=NOW() WHERE code=$1`, code, status); err != nil {
+		return nil, false, err
+	}
+	after, err := s.GetBudget(ctx, code)
+	return after, err == nil, err
+}
+
 // budgetDeleteRefusal words why a budget line cannot be deleted, or returns
 // "" when it can.
 func budgetDeleteRefusal(code string, committed, paid int64, requisitions int) string {
@@ -549,7 +568,7 @@ func budgetDeleteRefusal(code string, committed, paid int64, requisitions int) s
 	if len(parts) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("budget line %s has %s; it stays on the books and cannot be deleted", code, joinAnd(parts))
+	return fmt.Sprintf("budget line %s has %s; close it (status Closed) instead of deleting it", code, joinAnd(parts))
 }
 
 func joinAnd(parts []string) string {

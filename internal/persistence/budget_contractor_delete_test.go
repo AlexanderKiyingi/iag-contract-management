@@ -27,7 +27,30 @@ func TestDeleteBudgetOnlyWhileUnused(t *testing.T) {
 	if _, err := gs.UpsertBudget(ctx, models.GovBudget{Code: "BUD-COMMITTED", Approved: 100, Committed: 40}); err != nil {
 		t.Fatal(err)
 	}
-	wantRefusal(t, gs.DeleteBudget(ctx, "BUD-COMMITTED"), "budget line BUD-COMMITTED has UGX 40 committed;")
+	wantRefusal(t, gs.DeleteBudget(ctx, "BUD-COMMITTED"), "budget line BUD-COMMITTED has UGX 40 committed; close it")
+
+	// Closing keeps the line and its figures; a later save without a status
+	// does not reopen it; reopening works and reports no change the second time.
+	closed, changed, err := gs.SetBudgetStatus(ctx, "BUD-COMMITTED", models.BudgetClosed)
+	if err != nil || !changed || closed.Status != models.BudgetClosed || closed.Committed != 40 {
+		t.Fatalf("close: %+v changed=%v err=%v", closed, changed, err)
+	}
+	if _, changed, err := gs.SetBudgetStatus(ctx, "BUD-COMMITTED", models.BudgetClosed); err != nil || changed {
+		t.Fatalf("second close: changed=%v err=%v", changed, err)
+	}
+	saved, err := gs.UpsertBudget(ctx, models.GovBudget{Code: "BUD-COMMITTED", Approved: 200, Committed: 40})
+	if err != nil || saved.Status != models.BudgetClosed || saved.Approved != 200 {
+		t.Fatalf("upsert without status: %+v err=%v", saved, err)
+	}
+	if b, _, err := gs.SetBudgetStatus(ctx, "BUD-COMMITTED", models.BudgetOpen); err != nil || b.Status != models.BudgetOpen {
+		t.Fatalf("reopen: %+v err=%v", b, err)
+	}
+	if _, _, err := gs.SetBudgetStatus(ctx, "BUD-NOPE", models.BudgetClosed); !errors.Is(err, persistence.ErrGovNotFound) {
+		t.Fatalf("close unknown: %v", err)
+	}
+	if fresh, err := gs.UpsertBudget(ctx, models.GovBudget{Code: "BUD-NEW"}); err != nil || fresh.Status != models.BudgetOpen {
+		t.Fatalf("new line status: %+v err=%v", fresh, err)
+	}
 
 	if _, err := gs.UpsertBudget(ctx, models.GovBudget{Code: "BUD-REQ", Approved: 100}); err != nil {
 		t.Fatal(err)

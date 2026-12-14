@@ -323,12 +323,14 @@ type ClauseInput struct {
 // ---------------- Budgets ----------------
 
 type GovBudget struct {
-	Code      string    `json:"code"`
-	Name      string    `json:"name,omitempty"`
-	Owner     string    `json:"owner,omitempty"`
-	Approved  int64     `json:"approved"`
-	Committed int64     `json:"committed"`
-	Paid      int64     `json:"paid"`
+	Code      string `json:"code"`
+	Name      string `json:"name,omitempty"`
+	Owner     string `json:"owner,omitempty"`
+	Approved  int64  `json:"approved"`
+	Committed int64  `json:"committed"`
+	Paid      int64  `json:"paid"`
+	// Status is Open or Closed. A used line is closed rather than deleted.
+	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -340,6 +342,28 @@ type BudgetInput struct {
 	Approved  int64  `json:"approved"`
 	Committed int64  `json:"committed"`
 	Paid      int64  `json:"paid"`
+	// Status, when sent, is Open or Closed (any case). Omitted keeps the
+	// line's current status; a new line starts Open.
+	Status string `json:"status,omitempty"`
+}
+
+const (
+	BudgetOpen   = "Open"
+	BudgetClosed = "Closed"
+)
+
+// NormalizeBudgetStatus maps a client's status to Open/Closed. ok is false for
+// anything else; "" stays "" (keep the current status).
+func NormalizeBudgetStatus(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "":
+		return "", true
+	case "open", "active":
+		return BudgetOpen, true
+	case "closed", "inactive":
+		return BudgetClosed, true
+	}
+	return "", false
 }
 
 // ---------------- Closeout ----------------
