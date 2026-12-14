@@ -434,6 +434,11 @@ func (g *GovernanceController) handleErr(w http.ResponseWriter, err error) bool 
 		views.Error(w, http.StatusNotFound, "not found")
 		return true
 	}
+	var refused *models.RefusedError
+	if errors.As(err, &refused) {
+		views.Error(w, http.StatusConflict, refused.Msg)
+		return true
+	}
 	if errors.Is(err, persistence.ErrGovInUse) {
 		views.Error(w, http.StatusConflict, "still referenced by contracts or valuations; remove those first")
 		return true
