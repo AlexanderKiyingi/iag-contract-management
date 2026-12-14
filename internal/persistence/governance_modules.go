@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -496,15 +498,68 @@ func (s *GovStore) GetBudget(ctx context.Context, code string) (*models.GovBudge
 	return &b, nil
 }
 
+// DeleteBudget removes a budget line only while nothing has been committed or
+// paid against it and no requisition charges it. Procurement also imports
+// budget codes, so a line in use stays on the books; the refusal says why.
 func (s *GovStore) DeleteBudget(ctx context.Context, code string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM gov_budgets WHERE code=$1`, code)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var committed, paid int64
+	err = tx.QueryRow(ctx,
+		`SELECT committed, paid FROM gov_budgets WHERE code=$1 FOR UPDATE`, code).Scan(&committed, &paid)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrGovNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	var reqs int
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM gov_requisitions WHERE budget_code=$1`, code).Scan(&reqs); err != nil {
+		return err
+	}
+	if msg := budgetDeleteRefusal(code, committed, paid, reqs); msg != "" {
+		return &models.RefusedError{Msg: msg}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM gov_budgets WHERE code=$1`, code); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// budgetDeleteRefusal words why a budget line cannot be deleted, or returns
+// "" when it can.
+func budgetDeleteRefusal(code string, committed, paid int64, requisitions int) string {
+	var parts []string
+	if committed > 0 {
+		parts = append(parts, fmt.Sprintf("UGX %d committed", committed))
+	}
+	if paid > 0 {
+		parts = append(parts, fmt.Sprintf("UGX %d paid", paid))
+	}
+	if requisitions == 1 {
+		parts = append(parts, "1 requisition charged to it")
+	} else if requisitions > 1 {
+		parts = append(parts, fmt.Sprintf("%d requisitions charged to it", requisitions))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("budget line %s has %s; it stays on the books and cannot be deleted", code, joinAnd(parts))
+}
+
+func joinAnd(parts []string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	}
+	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
 // ---------------- Closeout ----------------

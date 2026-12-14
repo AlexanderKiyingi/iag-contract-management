@@ -3,6 +3,8 @@ package persistence
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -92,15 +94,83 @@ func (s *GovStore) UpdateContractor(ctx context.Context, c models.GovContractor)
 	return cc, err
 }
 
+// DeleteContractor removes a contractor only when nothing refers to it: no
+// contract or valuation (foreign keys since 023), no payment certificate or
+// project requisition naming it, and no platform sign-in linked to it.
+// Anything else is refused with a message saying to set it inactive; finance
+// AP also keeps contractor names as text, so a used contractor must stay.
 func (s *GovStore) DeleteContractor(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM gov_contractors WHERE id=$1`, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return refusedByReference(err)
+		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var name, company, userID string
+	err = tx.QueryRow(ctx, `SELECT name, COALESCE(company, ''), COALESCE(platform_user_id, '')
+		FROM gov_contractors WHERE id=$1 FOR UPDATE`, id).Scan(&name, &company, &userID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrGovNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	var refs contractorRefs
+	refs.SignIn = strings.TrimSpace(userID) != ""
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM gov_contracts  WHERE contractor_id = $1),
+		       (SELECT count(*) FROM gov_valuations WHERE contractor_id = $1),
+		       (SELECT count(*) FROM gov_payment_certificates
+		         WHERE lower(btrim(contractor)) <> '' AND lower(btrim(contractor)) IN (lower(btrim($2)), lower(btrim($3)))),
+		       (SELECT count(*) FROM gov_project_requisitions
+		         WHERE lower(btrim(contractor)) <> '' AND lower(btrim(contractor)) IN (lower(btrim($2)), lower(btrim($3))))`,
+		id, name, company).Scan(&refs.Contracts, &refs.Valuations, &refs.Certificates, &refs.Requisitions); err != nil {
+		return err
+	}
+	if msg := refs.refusal(); msg != "" {
+		return &models.RefusedError{Msg: msg}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM gov_contractors WHERE id=$1`, id); err != nil {
+		return refusedByReference(err)
+	}
+	return tx.Commit(ctx)
+}
+
+type contractorRefs struct {
+	Contracts, Valuations, Certificates, Requisitions int
+	SignIn                                            bool
+}
+
+func (c contractorRefs) refusal() string {
+	var parts []string
+	for _, k := range []struct {
+		n         int
+		one, many string
+	}{
+		{c.Contracts, "contract", "contracts"},
+		{c.Valuations, "valuation", "valuations"},
+		{c.Certificates, "payment certificate", "payment certificates"},
+		{c.Requisitions, "project requisition", "project requisitions"},
+	} {
+		switch {
+		case k.n == 1:
+			parts = append(parts, "1 "+k.one)
+		case k.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %s", k.n, k.many))
+		}
+	}
+	var what string
+	switch {
+	case len(parts) > 0 && c.SignIn:
+		what = "has " + joinAnd(parts) + " and a platform sign-in"
+	case c.SignIn:
+		what = "has a platform sign-in"
+	case len(parts) > 0:
+		what = "has " + joinAnd(parts)
+	default:
+		return ""
+	}
+	return "This contractor " + what + "; set its status to inactive instead of deleting it"
 }
 
 func scanContractor(row pgx.Row) (*models.GovContractor, error) {
