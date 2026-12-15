@@ -68,6 +68,7 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 		Contractor: "Acme Builders",
 		Value:      100_000_000,
 		Retention:  10,
+		EndDate:    "2026-12-20",
 		Status:     models.GovDraft,
 		Activity:   []models.GovActivity{{Date: "now", Actor: "tester", Action: "created"}},
 	})
@@ -149,6 +150,13 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 	after, _ := gs.GetContract(ctx, c.ID)
 	if after.Value != 105_000_000 {
 		t.Fatalf("contract value after variation: got %d want 105000000", after.Value)
+	}
+	// The 14-day extension moves the end date, across the year boundary.
+	if end, err := gs.ExtendContractEnd(ctx, c.ID, sv.ExtensionDays); err != nil || end != "2027-01-03" {
+		t.Fatalf("ExtendContractEnd: got %q err %v, want 2027-01-03", end, err)
+	}
+	if after, _ = gs.GetContract(ctx, c.ID); after.EndDate != "2027-01-03" {
+		t.Fatalf("contract end after extension: got %q want 2027-01-03", after.EndDate)
 	}
 
 	// --- Requisition ---

@@ -246,6 +246,26 @@ func (s *GovStore) AddContractValue(ctx context.Context, contractID string, delt
 	return err
 }
 
+// ExtendContractEnd moves a contract's end date out by a variation's time
+// extension and returns the new date. A contract with no YYYY-MM-DD end date
+// (none set, or free text from an old import) is left alone and "" comes back:
+// there is no date to extend, and guessing one would be worse than not moving.
+func (s *GovStore) ExtendContractEnd(ctx context.Context, contractID string, days int) (string, error) {
+	if days == 0 {
+		return "", nil
+	}
+	var end string
+	err := s.pool.QueryRow(ctx, `
+		UPDATE gov_contracts
+		   SET end_date = to_char(left(end_date, 10)::date + $2::int, 'YYYY-MM-DD'), updated_at = NOW()
+		 WHERE id = $1 AND end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+		RETURNING end_date`, contractID, days).Scan(&end)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return end, err
+}
+
 func scanVariation(row pgx.Row) (*models.GovVariation, error) {
 	var v models.GovVariation
 	var app []byte
