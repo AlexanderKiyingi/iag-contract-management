@@ -136,7 +136,7 @@ func Load() Config {
 		Environment:     env,
 		ReadTimeout:     time.Duration(envInt("READ_TIMEOUT_SECONDS", 15)) * time.Second,
 		WriteTimeout:    time.Duration(envInt("WRITE_TIMEOUT_SECONDS", 30)) * time.Second,
-		ShutdownTimeout: time.Duration(envInt("SHUTDOWN_TIMEOUT_SECONDS", 15)) * time.Second,
+		ShutdownTimeout: time.Duration(envInt("SHUTDOWN_TIMEOUT_SECONDS", 30)) * time.Second,
 
 		DatabaseURL: envStr("DATABASE_URL", ""),
 

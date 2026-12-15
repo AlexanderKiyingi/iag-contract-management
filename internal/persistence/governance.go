@@ -194,15 +194,54 @@ func (s *GovStore) SetContractConversationID(ctx context.Context, id, convID str
 	return err
 }
 
+// DeleteContract removes a governance contract only while it is a Draft or
+// Under Review and nothing has been paid, varied, reported or requisitioned
+// against it. Its milestones, obligations and close-out cascade with it.
+//
+// Past that point the contract is shared: finance books payables from its
+// payments, procurement imports its requisitions, CRM quotes and
+// project-management projects link to it. Deleting it there left those
+// pointing at nothing, so it is refused, and the contract is Terminated or
+// Closed instead.
 func (s *GovStore) DeleteContract(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM gov_contracts WHERE id = $1 OR number = $1`, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var cid, number string
+	var status models.GovStatus
+	err = tx.QueryRow(ctx, `SELECT id, number, status FROM gov_contracts WHERE id = $1 OR number = $1 FOR UPDATE`, id).
+		Scan(&cid, &number, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrGovNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if status != models.GovDraft && status != models.GovUnderReview {
+		return &models.RefusedError{Msg: fmt.Sprintf(
+			"contract %s is %s; only a Draft or Under Review contract can be deleted. Terminate or close it instead.", number, status)}
+	}
+	var payments, variations, reports, requisitions int
+	if err := tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM gov_payments WHERE contract_id = $1),
+		       (SELECT count(*) FROM gov_variations WHERE contract_id = $1),
+		       (SELECT count(*) FROM gov_progress_reports WHERE contract_id = $1),
+		       (SELECT count(*) FROM gov_requisitions WHERE linked_contract IN ($1, $2))`,
+		cid, number).Scan(&payments, &variations, &reports, &requisitions); err != nil {
+		return err
+	}
+	if n := payments + variations + reports + requisitions; n > 0 {
+		return &models.RefusedError{Msg: fmt.Sprintf(
+			"contract %s has %d payment(s), %d variation(s), %d progress report(s) and %d requisition(s) recorded; it cannot be deleted. Terminate it instead.",
+			number, payments, variations, reports, requisitions)}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM gov_contracts WHERE id = $1`, cid); err != nil {
+		return refusedByReference(err)
+	}
+	return tx.Commit(ctx)
 }
 
 // GovCounts holds the server-computed nav badge counts for the governance UI.

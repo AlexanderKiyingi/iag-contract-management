@@ -160,6 +160,9 @@ func (s *Store) deleteContract(no string) error {
 		if c.No != no {
 			continue
 		}
+		if err := contractDeletable(c); err != nil {
+			return err
+		}
 		if s.hasRepo() {
 			if err := s.repo.DeleteContract(s.persistCtx(), no); err != nil {
 				return wrapPersist(err)
