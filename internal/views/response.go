@@ -1,6 +1,7 @@
 package views
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -10,6 +11,11 @@ import (
 
 // WriteError maps model errors to HTTP responses (view layer).
 func WriteError(w http.ResponseWriter, err error) {
+	var refused *models.RefusedError
+	if errors.As(err, &refused) {
+		apierr.WriteHTTP(w, http.StatusConflict, apierr.CodeConflict, refused.Msg)
+		return
+	}
 	switch err {
 	case models.ErrNotFound:
 		apierr.WriteHTTP(w, http.StatusNotFound, apierr.CodeNotFound, "resource not found")
