@@ -240,10 +240,11 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		if g.events == nil || !(authorized || paid) {
 			return nil
 		}
-		var contractor, number, department, pmProjectID string
+		var contractor, number, department, pmProjectID, mainCurrency string
 		currency := updated.Currency
 		if c, cerr := g.gov.GetContract(ctx, updated.ContractID); cerr == nil {
 			contractor, number = c.Contractor, c.Number
+			mainCurrency = c.MainCurrency()
 			department, pmProjectID = c.Department, c.PMProjectID
 			// The payment's own currency. A payment line priced in a currency
 			// a variation added is booked in that currency, not the main one;
@@ -256,7 +257,8 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID,
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
-				"currency": currency, "department": department, "pmProjectId": pmProjectID,
+				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				"department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -265,7 +267,8 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.paid", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
-				"currency": currency, "department": department, "pmProjectId": pmProjectID,
+				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				"department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
