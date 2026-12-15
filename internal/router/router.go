@@ -256,6 +256,10 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.PATCH("/challenges/:id", wrap(mvc.Governance.UpdateChallenge))
 	gov.DELETE("/challenges/:id", wrap(mvc.Governance.DeleteChallenge))
 
+	// Failures the contracts desk hit, shown on its Audit log instead of as pop-ups.
+	gov.GET("/client-errors", wrap(mvc.Governance.ListClientErrors))
+	gov.POST("/client-errors", wrap(mvc.Governance.RecordClientError))
+
 	gov.GET("/action-items", wrap(mvc.Governance.ListActionItems))
 	gov.POST("/action-items", wrap(mvc.Governance.CreateActionItem))
 	gov.GET("/action-items/:id", wrap(mvc.Governance.GetActionItem))
