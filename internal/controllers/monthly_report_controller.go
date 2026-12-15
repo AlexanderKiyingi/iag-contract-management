@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
+	"github.com/alvor-technologies/iag-contract-management/internal/persistence"
 	"github.com/alvor-technologies/iag-contract-management/internal/views"
 )
 
@@ -441,7 +443,8 @@ func (g *GovernanceController) ListChallenges(w http.ResponseWriter, r *http.Req
 	if !requirePerm(r.Context(), g.model, w, "challenges.read") {
 		return
 	}
-	list, err := g.gov.ListChallenges(r.Context(), strings.TrimSpace(r.URL.Query().Get("period")))
+	q := r.URL.Query()
+	list, err := g.gov.ListChallenges(r.Context(), strings.TrimSpace(q.Get("period")), strings.TrimSpace(q.Get("contractId")))
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -477,8 +480,13 @@ func (g *GovernanceController) CreateChallenge(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "description is required")
 		return
 	}
+	contractID, ok := g.challengeContract(w, r, in.ContractID, "")
+	if !ok {
+		return
+	}
 	created, err := g.gov.CreateChallenge(r.Context(), models.Challenge{
 		ID:          models.NewGovID("GCHL"),
+		ContractID:  contractID,
 		Period:      strings.TrimSpace(in.Period),
 		Category:    in.Category,
 		Description: strings.TrimSpace(in.Description),
@@ -517,12 +525,38 @@ func (g *GovernanceController) UpdateChallenge(w http.ResponseWriter, r *http.Re
 	}
 	existing.Action = in.Action
 	existing.Owner = in.Owner
+	contractID, ok := g.challengeContract(w, r, in.ContractID, existing.ContractID)
+	if !ok {
+		return
+	}
+	existing.ContractID = contractID
 	updated, err := g.gov.UpdateChallenge(r.Context(), *existing)
 	if err != nil {
 		views.WriteError(w, err)
 		return
 	}
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// challengeContract resolves the contract a challenge names: nil keeps current,
+// "" unlinks, anything else must be a contract that exists (404 otherwise).
+func (g *GovernanceController) challengeContract(w http.ResponseWriter, r *http.Request, in *string, current string) (string, bool) {
+	if in == nil {
+		return current, true
+	}
+	id := strings.TrimSpace(*in)
+	if id == "" || id == current {
+		return id, true
+	}
+	if _, err := g.gov.GetContract(r.Context(), id); err != nil {
+		if errors.Is(err, persistence.ErrGovNotFound) {
+			views.Error(w, http.StatusBadRequest, "contractId: no such contract")
+			return "", false
+		}
+		views.WriteError(w, err)
+		return "", false
+	}
+	return id, true
 }
 
 func (g *GovernanceController) DeleteChallenge(w http.ResponseWriter, r *http.Request) {
