@@ -472,17 +472,25 @@ func scanValuation(row pgx.Row) (*models.Valuation, error) {
 
 // ---------------- Challenges ----------------
 
-const challengeCols = `id, period, seq, category, description, affected, priority, action, owner,
+const challengeCols = `id, contract_id, period, seq, category, description, affected, priority, action, owner,
 	created_at, updated_at`
 
 // ListChallenges returns the challenges register, optionally filtered to a
-// single period, ordered by sequence.
-func (s *GovStore) ListChallenges(ctx context.Context, period string) ([]models.Challenge, error) {
+// single period and/or a single contract, ordered by sequence.
+func (s *GovStore) ListChallenges(ctx context.Context, period, contractID string) ([]models.Challenge, error) {
 	q := `SELECT ` + challengeCols + ` FROM gov_challenges`
 	args := []any{}
+	where := []string{}
 	if period != "" {
-		q += ` WHERE period=$1`
 		args = append(args, period)
+		where = append(where, fmt.Sprintf("period=$%d", len(args)))
+	}
+	if contractID != "" {
+		args = append(args, contractID)
+		where = append(where, fmt.Sprintf("contract_id=$%d", len(args)))
+	}
+	if len(where) > 0 {
+		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
 	q += ` ORDER BY period, seq`
 	rows, err := s.pool.Query(ctx, q, args...)
@@ -514,19 +522,19 @@ func (s *GovStore) GetChallenge(ctx context.Context, id string) (*models.Challen
 // number for that period so (period, seq) stays unique.
 func (s *GovStore) CreateChallenge(ctx context.Context, c models.Challenge) (*models.Challenge, error) {
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO gov_challenges (id, period, seq, category, description, affected, priority, action, owner)
-		VALUES ($1,$2,(SELECT COALESCE(MAX(seq),0)+1 FROM gov_challenges WHERE period=$2),$3,$4,$5,$6,$7,$8)
+		INSERT INTO gov_challenges (id, period, seq, category, description, affected, priority, action, owner, contract_id)
+		VALUES ($1,$2,(SELECT COALESCE(MAX(seq),0)+1 FROM gov_challenges WHERE period=$2),$3,$4,$5,$6,$7,$8,$9)
 		RETURNING `+challengeCols,
-		c.ID, c.Period, c.Category, c.Description, c.Affected, c.Priority, c.Action, c.Owner)
+		c.ID, c.Period, c.Category, c.Description, c.Affected, c.Priority, c.Action, c.Owner, c.ContractID)
 	return scanChallenge(row)
 }
 
 func (s *GovStore) UpdateChallenge(ctx context.Context, c models.Challenge) (*models.Challenge, error) {
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_challenges SET
-			category=$2, description=$3, affected=$4, priority=$5, action=$6, owner=$7, updated_at=NOW()
+			category=$2, description=$3, affected=$4, priority=$5, action=$6, owner=$7, contract_id=$8, updated_at=NOW()
 		WHERE id=$1 RETURNING `+challengeCols,
-		c.ID, c.Category, c.Description, c.Affected, c.Priority, c.Action, c.Owner)
+		c.ID, c.Category, c.Description, c.Affected, c.Priority, c.Action, c.Owner, c.ContractID)
 	cc, err := scanChallenge(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -547,7 +555,7 @@ func (s *GovStore) DeleteChallenge(ctx context.Context, id string) error {
 
 func scanChallenge(row pgx.Row) (*models.Challenge, error) {
 	var c models.Challenge
-	if err := row.Scan(&c.ID, &c.Period, &c.Seq, &c.Category, &c.Description, &c.Affected,
+	if err := row.Scan(&c.ID, &c.ContractID, &c.Period, &c.Seq, &c.Category, &c.Description, &c.Affected,
 		&c.Priority, &c.Action, &c.Owner, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
