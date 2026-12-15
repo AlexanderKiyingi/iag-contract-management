@@ -32,17 +32,19 @@ type PaymentStep struct {
 }
 
 type GovPayment struct {
-	ID          string        `json:"id"`
-	MilestoneID string        `json:"milestoneId"`
-	ContractID  string        `json:"contractId"`
-	Amount      int64         `json:"amount"`
-	Retention   int           `json:"retention"`
-	Payable     int64         `json:"payable"`
-	Stage       int           `json:"stage"`
-	Status      string        `json:"status"`
-	History     []PaymentStep `json:"history"`
-	CreatedAt   time.Time     `json:"createdAt"`
-	UpdatedAt   time.Time     `json:"updatedAt"`
+	ID          string `json:"id"`
+	MilestoneID string `json:"milestoneId"`
+	ContractID  string `json:"contractId"`
+	Amount      int64  `json:"amount"`
+	// Currency of Amount, copied from the milestone; "" is the contract's main currency.
+	Currency  string        `json:"currency"`
+	Retention int           `json:"retention"`
+	Payable   int64         `json:"payable"`
+	Stage     int           `json:"stage"`
+	Status    string        `json:"status"`
+	History   []PaymentStep `json:"history"`
+	CreatedAt time.Time     `json:"createdAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 // NewPayment builds a payment at its chain's first stage with the payable
@@ -129,11 +131,16 @@ type VariationApproval struct {
 }
 
 type GovVariation struct {
-	ID            string              `json:"id"`
-	ContractID    string              `json:"contractId"`
-	Number        string              `json:"number"`
-	Title         string              `json:"title"`
-	Amount        int64               `json:"amount"`
+	ID         string `json:"id"`
+	ContractID string `json:"contractId"`
+	Number     string `json:"number"`
+	Title      string `json:"title"`
+	Amount     int64  `json:"amount"`
+	// Currency of Amount; "" is the contract's main currency. Another code
+	// adds the amount to the contract's value in that currency when approved.
+	Currency string `json:"currency"`
+	// ExchangeRate is UGX per 1 unit of Currency for this variation; 0 = not set.
+	ExchangeRate  float64             `json:"exchangeRate"`
 	ExtensionDays int                 `json:"extensionDays"`
 	Description   string              `json:"description,omitempty"`
 	Reason        string              `json:"reason,omitempty"`
@@ -150,13 +157,15 @@ type GovVariation struct {
 // /reject, which enforce sequencing and four-eyes. A patch that could set
 // `status: "Approved"` would walk around both.
 type GovVariationPatch struct {
-	Number        *string `json:"number,omitempty"`
-	Title         *string `json:"title,omitempty"`
-	Amount        *int64  `json:"amount,omitempty"`
-	ExtensionDays *int    `json:"extensionDays,omitempty"`
-	Description   *string `json:"description,omitempty"`
-	Reason        *string `json:"reason,omitempty"`
-	Impact        *string `json:"impact,omitempty"`
+	Number        *string  `json:"number,omitempty"`
+	Title         *string  `json:"title,omitempty"`
+	Amount        *int64   `json:"amount,omitempty"`
+	Currency      *string  `json:"currency,omitempty"`
+	ExchangeRate  *float64 `json:"exchangeRate,omitempty"`
+	ExtensionDays *int     `json:"extensionDays,omitempty"`
+	Description   *string  `json:"description,omitempty"`
+	Reason        *string  `json:"reason,omitempty"`
+	Impact        *string  `json:"impact,omitempty"`
 }
 
 // NewVariation builds a Pending variation, auto-recording the first stage
@@ -260,13 +269,15 @@ type CreatePaymentInput struct {
 }
 
 type CreateVariationInput struct {
-	Number        string `json:"number"`
-	Title         string `json:"title"`
-	Amount        int64  `json:"amount"`
-	ExtensionDays int    `json:"extensionDays"`
-	Description   string `json:"description"`
-	Reason        string `json:"reason"`
-	Impact        string `json:"impact"`
+	Number        string  `json:"number"`
+	Title         string  `json:"title"`
+	Amount        int64   `json:"amount"`
+	Currency      string  `json:"currency"`
+	ExchangeRate  float64 `json:"exchangeRate"`
+	ExtensionDays int     `json:"extensionDays"`
+	Description   string  `json:"description"`
+	Reason        string  `json:"reason"`
+	Impact        string  `json:"impact"`
 }
 
 type WorkflowActionInput struct {
