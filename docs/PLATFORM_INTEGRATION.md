@@ -58,11 +58,13 @@ Fields that tie these to the other services:
 | Event | Link fields |
 |-------|-------------|
 | `contracts.requisition.approved` | `requisitionId`, `no`, `department`, `pmProjectId` |
-| `contracts.requisition.converted` | `requisitionId`, `no`, `contractId`, `contractNumber`, `contractor`, `value`, `currency`, `pmProjectId` |
-| `contracts.payment.authorized` / `.paid` | `paymentId`, `contractId`, `contractNumber`, `contractor`, `currency`, `department`, `pmProjectId` |
+| `contracts.requisition.converted` | `requisitionId`, `no`, `contractId`, `contractNumber`, `contractor`, `partyId`, `value`, `currency`, `pmProjectId` |
+| `contracts.payment.authorized` / `.paid` | `paymentId`, `contractId`, `contractNumber`, `contractor`, `partyId`, `currency`, `department`, `pmProjectId` |
 | `contracts.variation.approved` | `variationId`, `contractId`, `contractNumber`, `amount`, `contractValue` (after the variation), `currency`, `pmProjectId` |
 
 Governance contracts tied to a project also publish `contracts.contract.created` / `.updated` / `.status_changed` / `.deleted` with `no`, `name`, `status`, `pmProjectId`, `contractId`, `value` and `currency`, which PM uses to link the contract to the project.
+
+`partyId` is the contractor's supplier party (`gov_contractors.party_id`, set with `partyId` on contractor create/PATCH; a UUID or empty), empty when the contractor is not linked to a supplier. Finance files the payable under that supplier.
 
 `pmProjectId` is empty when the contract or requisition has no Project Management project.
 
@@ -72,6 +74,7 @@ Governance contracts tied to a project also publish `contracts.contract.created`
 |------|--------|
 | `procurement.governance_requisition.approved` | `procurementStatus` → `Procurement approved`; requester notified; the requisition can now be converted |
 | `procurement.governance_requisition.rejected` | `procurementStatus` → `Procurement rejected` (+ `procurementNote`); requester notified; conversion refused (409) |
+| `party.vendor.upserted` | Mirrors the platform supplier master into `gov_supplier_parties` (migration 027), the source of `GET /api/v1/governance/supplier-parties?q=` for linking a contractor to a supplier |
 
 Payload: `requisitionRef` (requisition no, or id), `procurementRequisitionId`,
 `procurementDocNo`, `approvedBy`/`approvedAt` or `rejectedBy`/`rejectedAt`, `reason`.

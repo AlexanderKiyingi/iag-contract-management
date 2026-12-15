@@ -26,20 +26,37 @@ type GovContractor struct {
 	PlatformUserID string `json:"platformUserId,omitempty"`
 	UserEmail      string `json:"userEmail,omitempty"`
 	// Master-data columns carried by the Contract Manager app (migration 019).
-	Company        string    `json:"company,omitempty"`
-	Code           string    `json:"code,omitempty"`
-	Username       string    `json:"username,omitempty"`
-	Type           string    `json:"type,omitempty"`
-	Address        string    `json:"address,omitempty"`
-	Phone          string    `json:"phone,omitempty"`
-	Email          string    `json:"email,omitempty"`
-	PaymentDetails string    `json:"paymentDetails,omitempty"`
-	Trade          string    `json:"trade,omitempty"`
-	Status         string    `json:"status,omitempty"`
-	Notes          string    `json:"notes,omitempty"`
-	Attachments    string    `json:"attachments,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	Company        string `json:"company,omitempty"`
+	Code           string `json:"code,omitempty"`
+	Username       string `json:"username,omitempty"`
+	Type           string `json:"type,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Phone          string `json:"phone,omitempty"`
+	Email          string `json:"email,omitempty"`
+	PaymentDetails string `json:"paymentDetails,omitempty"`
+	Trade          string `json:"trade,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Notes          string `json:"notes,omitempty"`
+	Attachments    string `json:"attachments,omitempty"`
+	// PartyID is the platform supplier (procurement vendor / finance party)
+	// this contractor is (migration 027); empty when not linked.
+	PartyID   string    `json:"partyId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// SupplierParty is one supplier from the platform master, mirrored from
+// party.vendor.upserted (procurement and finance publish it).
+type SupplierParty struct {
+	PartyID   string    `json:"partyId"`
+	Code      string    `json:"code,omitempty"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email,omitempty"`
+	Phone     string    `json:"phone,omitempty"`
+	Currency  string    `json:"currency,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Source    string    `json:"source,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type GovContractorInput struct {
@@ -59,6 +76,7 @@ type GovContractorInput struct {
 	Status         string `json:"status"`
 	Notes          string `json:"notes"`
 	Attachments    string `json:"attachments"`
+	PartyID        string `json:"partyId"`
 }
 
 type GovContractorPatch struct {
@@ -78,6 +96,7 @@ type GovContractorPatch struct {
 	Status         *string `json:"status,omitempty"`
 	Notes          *string `json:"notes,omitempty"`
 	Attachments    *string `json:"attachments,omitempty"`
+	PartyID        *string `json:"partyId,omitempty"`
 }
 
 // ApplyTo folds a patch onto an existing contractor. Only fields present in the
@@ -104,6 +123,7 @@ func (p GovContractorPatch) ApplyTo(c *GovContractor) {
 		{p.Status, &c.Status},
 		{p.Notes, &c.Notes},
 		{p.Attachments, &c.Attachments},
+		{p.PartyID, &c.PartyID},
 	} {
 		if f.in != nil {
 			*f.out = *f.in

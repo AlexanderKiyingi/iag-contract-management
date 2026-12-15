@@ -25,6 +25,9 @@ import (
 const (
 	TypeGovRequisitionApproved = "procurement.governance_requisition.approved"
 	TypeGovRequisitionRejected = "procurement.governance_requisition.rejected"
+	// TypeVendorUpserted is the platform supplier master (procurement and
+	// finance publish it); mirrored so contractors can be linked to a supplier.
+	TypeVendorUpserted = "party.vendor.upserted"
 
 	// GroupID is this service's consumer group on iag.commercial.
 	GroupID = "iag.contract-management.commercial"
@@ -41,10 +44,16 @@ type Notifier interface {
 	PublishAlertTo(ctx context.Context, channel, audience, recipient, templateID string, variables map[string]string, key string)
 }
 
+// SupplierStore keeps the mirror of the supplier master.
+type SupplierStore interface {
+	UpsertSupplierParty(ctx context.Context, p models.SupplierParty) error
+}
+
 // Handler implements platformevents.Handler.
 type Handler struct {
 	Store            Store
-	Notify           Notifier // optional
+	Suppliers        SupplierStore // optional: nil ignores supplier events
+	Notify           Notifier      // optional
 	DefaultRecipient func() string
 }
 
@@ -52,6 +61,8 @@ type Handler struct {
 func (h *Handler) Handle(ctx context.Context, env platformevents.Envelope) error {
 	var status string
 	switch env.Type {
+	case TypeVendorUpserted:
+		return h.handleVendorUpserted(ctx, env)
 	case TypeGovRequisitionApproved:
 		status = models.ProcurementApproved
 	case TypeGovRequisitionRejected:
@@ -115,6 +126,27 @@ func (h *Handler) notify(ctx context.Context, rq *models.GovRequisition, status,
 		"Title": what + " " + strings.ToLower(status),
 		"Body":  body,
 	}, "procurement-outcome:"+key)
+}
+
+// handleVendorUpserted mirrors one supplier. An event without a party id names
+// nothing to link to and is skipped.
+func (h *Handler) handleVendorUpserted(ctx context.Context, env platformevents.Envelope) error {
+	if h.Suppliers == nil {
+		return nil
+	}
+	partyID := str(env.Data, "party_id")
+	if partyID == "" {
+		return nil
+	}
+	source := str(env.Data, "source")
+	if source == "" {
+		source = strings.TrimSpace(env.Source)
+	}
+	return h.Suppliers.UpsertSupplierParty(ctx, models.SupplierParty{
+		PartyID: partyID, Code: str(env.Data, "code"), Name: str(env.Data, "name"),
+		Email: str(env.Data, "email"), Phone: str(env.Data, "phone"), Currency: str(env.Data, "currency"),
+		Status: str(env.Data, "status"), Source: source,
+	})
 }
 
 func str(m map[string]any, k string) string {

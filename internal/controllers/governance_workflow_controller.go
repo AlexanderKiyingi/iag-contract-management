@@ -240,7 +240,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		if g.events == nil || !(authorized || paid) {
 			return nil
 		}
-		var contractor, number, department, pmProjectID, mainCurrency string
+		var contractor, number, department, pmProjectID, mainCurrency, partyID string
 		currency := updated.Currency
 		if c, cerr := g.gov.GetContract(ctx, updated.ContractID); cerr == nil {
 			contractor, number = c.Contractor, c.Number
@@ -250,6 +250,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 			// a variation added is booked in that currency, not the main one;
 			// without any currency finance booked every payable as UGX.
 			currency = c.EffectiveCurrency(updated.Currency)
+			partyID = g.contractorPartyID(ctx, c.ContractorID)
 		}
 		currency = contractCurrency(currency)
 		if authorized {
@@ -259,6 +260,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
 				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
 				"department": department, "pmProjectId": pmProjectID,
+				"partyId": partyID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -269,6 +271,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
 				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
 				"department": department, "pmProjectId": pmProjectID,
+				"partyId": partyID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -632,6 +635,18 @@ func contractCurrency(c string) string {
 		return c
 	}
 	return "UGX"
+}
+
+// contractorPartyID is the supplier party a contractor is linked to, or "".
+func (g *GovernanceController) contractorPartyID(ctx context.Context, contractorID string) string {
+	if strings.TrimSpace(contractorID) == "" {
+		return ""
+	}
+	ct, err := g.gov.GetContractor(ctx, contractorID)
+	if err != nil || ct == nil {
+		return ""
+	}
+	return ct.PartyID
 }
 
 // variationRate resolves a variation's currency and rate: blank is the
