@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
+	"github.com/alvor-technologies/iag-contract-management/internal/outbox"
 )
 
 // NextContractNumber returns the next auto-generated governance contract number
@@ -88,7 +89,7 @@ const govContractCols = `id, number, name, contractor, contractor_id, contractor
 	start_date, end_date, location, pm, department, value, retention, status,
 	execution_status, progress, received, variation_total, planned_completion,
 	documents, activity, created_at, updated_at, pm_project_id, conversation_id,
-	COALESCE(currency,'') AS currency`
+	COALESCE(currency,'') AS currency, other_values, exchange_rate::float8`
 
 func (s *GovStore) ListContracts(ctx context.Context) ([]models.GovContract, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+govContractCols+` FROM gov_contracts ORDER BY created_at DESC`)
@@ -136,13 +137,13 @@ func (s *GovStore) CreateContract(ctx context.Context, c models.GovContract) (*m
 		INSERT INTO gov_contracts
 			(id, number, name, contractor, contractor_id, contractor_contact, type, start_date, end_date,
 			 location, pm, department, value, retention, status, execution_status, progress, received,
-			 variation_total, planned_completion, documents, activity, pm_project_id, conversation_id, currency)
+			 variation_total, planned_completion, documents, activity, pm_project_id, conversation_id, currency, exchange_rate)
 		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,$16,$17,$18,
-		        $19,NULLIF($20,''),$21::jsonb,$22::jsonb,$23,$24,COALESCE(NULLIF($25,''),'UGX'))
+		        $19,NULLIF($20,''),$21::jsonb,$22::jsonb,$23,$24,COALESCE(NULLIF($25,''),'UGX'),$26)
 		RETURNING `+govContractCols,
 		c.ID, c.Number, c.Name, c.Contractor, c.ContractorID, c.ContractorContact, c.Type, c.StartDate, c.EndDate,
 		c.Location, c.PM, c.Department, c.Value, c.Retention, string(c.Status), exec, c.Progress, c.Received,
-		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency)
+		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.ExchangeRate)
 	return scanGovContract(row)
 }
 
@@ -155,19 +156,19 @@ func (s *GovStore) UpdateContract(ctx context.Context, c models.GovContract) (*m
 	if exec == "" {
 		exec = string(models.ExecNotStarted)
 	}
-	row := s.pool.QueryRow(ctx, `
+	row := s.queryRow(ctx, `
 		UPDATE gov_contracts SET
 			name=$2, contractor=$3, contractor_id=NULLIF($4,''), contractor_contact=$5, type=$6,
 			start_date=NULLIF($7,''), end_date=NULLIF($8,''), location=$9, pm=$10, department=$11,
 			value=$12, retention=$13, status=$14, execution_status=$15, progress=$16, received=$17,
 			variation_total=$18, planned_completion=NULLIF($19,''), documents=$20::jsonb, activity=$21::jsonb,
 			pm_project_id=$22, conversation_id=$23, currency=COALESCE(NULLIF($24,''),'UGX'),
-			number=$25, updated_at=NOW()
+			number=$25, exchange_rate=$26, updated_at=NOW()
 		WHERE id=$1
 		RETURNING `+govContractCols,
 		c.ID, c.Name, c.Contractor, c.ContractorID, c.ContractorContact, c.Type, c.StartDate, c.EndDate,
 		c.Location, c.PM, c.Department, c.Value, c.Retention, string(c.Status), exec, c.Progress, c.Received,
-		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.Number)
+		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.Number, c.ExchangeRate)
 	cc, err := scanGovContract(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -282,7 +283,7 @@ func (s *GovStore) Counts(ctx context.Context) (GovCounts, error) {
 func (s *GovStore) ListMilestones(ctx context.Context, contractID string) ([]models.GovMilestone, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-		       docs, comments, inspection, completion_report, sort_order
+		       docs, comments, inspection, completion_report, sort_order, currency
 		FROM gov_milestones WHERE contract_id = $1 ORDER BY sort_order, created_at`, contractID)
 	if err != nil {
 		return nil, err
@@ -305,7 +306,7 @@ func (s *GovStore) ListMilestones(ctx context.Context, contractID string) ([]mod
 func (s *GovStore) ListAllMilestones(ctx context.Context) ([]models.GovMilestone, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-		       docs, comments, inspection, completion_report, sort_order
+		       docs, comments, inspection, completion_report, sort_order, currency
 		FROM gov_milestones ORDER BY contract_id, sort_order, created_at`)
 	if err != nil {
 		return nil, err
@@ -325,7 +326,7 @@ func (s *GovStore) ListAllMilestones(ctx context.Context) ([]models.GovMilestone
 func (s *GovStore) GetMilestone(ctx context.Context, id string) (*models.GovMilestone, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-		       docs, comments, inspection, completion_report, sort_order
+		       docs, comments, inspection, completion_report, sort_order, currency
 		FROM gov_milestones WHERE id = $1`, id)
 	m, err := scanGovMilestone(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -348,11 +349,11 @@ func (s *GovStore) CreateMilestone(ctx context.Context, m models.GovMilestone) (
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO gov_milestones
 			(id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-			 docs, comments, inspection, completion_report, sort_order)
-		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14)
+			 docs, comments, inspection, completion_report, sort_order, currency)
+		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14,$15)
 		RETURNING id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-		          docs, comments, inspection, completion_report, sort_order`,
-		m.ID, m.ContractID, m.Name, m.Value, m.TargetDate, m.Status, scope, deliv, chk, docs, com, insp, cr, nextOrder)
+		          docs, comments, inspection, completion_report, sort_order, currency`,
+		m.ID, m.ContractID, m.Name, m.Value, m.TargetDate, m.Status, scope, deliv, chk, docs, com, insp, cr, nextOrder, m.Currency)
 	return scanGovMilestone(row)
 }
 
@@ -368,11 +369,11 @@ func (s *GovStore) UpdateMilestone(ctx context.Context, m models.GovMilestone) (
 		UPDATE gov_milestones SET
 			contract_id=$13, name=$2, value=$3, target_date=NULLIF($4,''), status=$5, scope=$6::jsonb,
 			deliverables=$7::jsonb, checklist=$8::jsonb, docs=$9::jsonb, comments=$10::jsonb,
-			inspection=$11::jsonb, completion_report=$12::jsonb, updated_at=NOW()
+			inspection=$11::jsonb, completion_report=$12::jsonb, currency=$14, updated_at=NOW()
 		WHERE id=$1
 		RETURNING id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
-		          docs, comments, inspection, completion_report, sort_order`,
-		m.ID, m.Name, m.Value, m.TargetDate, m.Status, scope, deliv, chk, docs, com, insp, cr, m.ContractID)
+		          docs, comments, inspection, completion_report, sort_order, currency`,
+		m.ID, m.Name, m.Value, m.TargetDate, m.Status, scope, deliv, chk, docs, com, insp, cr, m.ContractID, m.Currency)
 	mm, err := scanGovMilestone(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -397,14 +398,16 @@ func scanGovContract(row pgx.Row) (*models.GovContract, error) {
 	var c models.GovContract
 	var status, execStatus string
 	var contractorID, startDate, endDate, plannedCompletion *string
-	var docs, act []byte
+	var docs, act, others []byte
 	var created, updated time.Time
 	if err := row.Scan(&c.ID, &c.Number, &c.Name, &c.Contractor, &contractorID, &c.ContractorContact, &c.Type,
 		&startDate, &endDate, &c.Location, &c.PM, &c.Department, &c.Value, &c.Retention, &status,
 		&execStatus, &c.Progress, &c.Received, &c.VariationTotal, &plannedCompletion,
-		&docs, &act, &created, &updated, &c.PMProjectID, &c.ConversationID, &c.Currency); err != nil {
+		&docs, &act, &created, &updated, &c.PMProjectID, &c.ConversationID, &c.Currency, &others, &c.ExchangeRate); err != nil {
 		return nil, err
 	}
+	c.OtherValues = map[string]int64{}
+	_ = json.Unmarshal(others, &c.OtherValues)
 	c.Status = models.GovStatus(status)
 	c.ExecutionStatus = models.ExecutionStatus(execStatus)
 	if contractorID != nil {
@@ -432,7 +435,7 @@ func scanGovMilestone(row pgx.Row) (*models.GovMilestone, error) {
 	var targetDate *string
 	var scope, deliv, chk, docs, com, insp, cr []byte
 	if err := row.Scan(&m.ID, &m.ContractID, &m.Name, &m.Value, &targetDate, &m.Status,
-		&scope, &deliv, &chk, &docs, &com, &insp, &cr, &m.SortOrder); err != nil {
+		&scope, &deliv, &chk, &docs, &com, &insp, &cr, &m.SortOrder, &m.Currency); err != nil {
 		return nil, err
 	}
 	if targetDate != nil {
@@ -455,4 +458,27 @@ func scanGovMilestone(row pgx.Row) (*models.GovMilestone, error) {
 		_ = json.Unmarshal(cr, &m.CompletionReport)
 	}
 	return &m, nil
+}
+
+// queryRow runs on the transaction carried on ctx (InTx), else on the pool.
+func (s *GovStore) queryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		return tx.QueryRow(ctx, sql, args...)
+	}
+	return s.pool.QueryRow(ctx, sql, args...)
+}
+
+// MoveMilestoneCurrency re-labels a contract's milestones priced in from
+// (or in the main currency, "") as to, when its main currency changes. The
+// amounts stay as entered: changing the currency corrects how the contract is
+// denominated, it does not convert it. Runs on the transaction on ctx.
+func (s *GovStore) MoveMilestoneCurrency(ctx context.Context, contractID, from, to string) error {
+	sql := `UPDATE gov_milestones SET currency=$3, updated_at=NOW()
+		WHERE contract_id=$1 AND (UPPER(currency)=$2 OR currency='')`
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		_, err := tx.Exec(ctx, sql, contractID, from, to)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, sql, contractID, from, to)
+	return err
 }

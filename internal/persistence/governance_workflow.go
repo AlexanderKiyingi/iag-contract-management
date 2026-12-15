@@ -18,16 +18,16 @@ import (
 func (s *GovStore) CreatePayment(ctx context.Context, p models.GovPayment) (*models.GovPayment, error) {
 	hist, _ := jsonb(p.History)
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO gov_payments (id, milestone_id, contract_id, amount, retention, payable, stage, status, history)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
-		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at`,
-		p.ID, p.MilestoneID, p.ContractID, p.Amount, p.Retention, p.Payable, p.Stage, p.Status, hist)
+		INSERT INTO gov_payments (id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
+		p.ID, p.MilestoneID, p.ContractID, p.Amount, p.Retention, p.Payable, p.Stage, p.Status, hist, p.Currency)
 	return scanPayment(row)
 }
 
 func (s *GovStore) GetPayment(ctx context.Context, id string) (*models.GovPayment, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at
+		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at
 		FROM gov_payments WHERE id = $1`, id)
 	p, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -38,7 +38,7 @@ func (s *GovStore) GetPayment(ctx context.Context, id string) (*models.GovPaymen
 
 func (s *GovStore) GetPaymentByMilestone(ctx context.Context, milestoneID string) (*models.GovPayment, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at
+		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at
 		FROM gov_payments WHERE milestone_id = $1`, milestoneID)
 	p, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -52,7 +52,7 @@ func (s *GovStore) UpdatePayment(ctx context.Context, p models.GovPayment) (*mod
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_payments SET stage=$2, status=$3, history=$4::jsonb, updated_at=NOW()
 		WHERE id=$1
-		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at`,
+		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Stage, p.Status, hist)
 	pp, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -70,7 +70,7 @@ func (s *GovStore) UpdatePaymentAmounts(ctx context.Context, p models.GovPayment
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_payments SET amount=$2, retention=$3, payable=$4, updated_at=NOW()
 		WHERE id=$1
-		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at`,
+		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Amount, p.Retention, p.Payable)
 	pp, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -83,7 +83,7 @@ func (s *GovStore) UpdatePaymentAmounts(ctx context.Context, p models.GovPayment
 // with optional contract and status filters (the basis for the finance payment
 // dashboard). An empty filter matches everything.
 func (s *GovStore) ListPayments(ctx context.Context, contractID, status string) ([]models.GovPayment, error) {
-	q := `SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at
+	q := `SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at
 		FROM gov_payments`
 	args := []any{}
 	conds := []string{}
@@ -119,7 +119,7 @@ func scanPayment(row pgx.Row) (*models.GovPayment, error) {
 	var p models.GovPayment
 	var hist []byte
 	if err := row.Scan(&p.ID, &p.MilestoneID, &p.ContractID, &p.Amount, &p.Retention, &p.Payable,
-		&p.Stage, &p.Status, &hist, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		&p.Stage, &p.Status, &hist, &p.Currency, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
 	p.History = []models.PaymentStep{}
@@ -133,16 +133,16 @@ func (s *GovStore) CreateVariation(ctx context.Context, v models.GovVariation) (
 	app, _ := jsonb(v.Approvals)
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO gov_variations
-			(id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
-		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at`,
-		v.ID, v.ContractID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Status, v.Stage, app)
+			(id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
+		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
+		v.ID, v.ContractID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Status, v.Stage, app, v.Currency, v.ExchangeRate)
 	return scanVariation(row)
 }
 
 func (s *GovStore) GetVariation(ctx context.Context, id string) (*models.GovVariation, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at
+		SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at
 		FROM gov_variations WHERE id = $1`, id)
 	v, err := scanVariation(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -153,7 +153,7 @@ func (s *GovStore) GetVariation(ctx context.Context, id string) (*models.GovVari
 
 func (s *GovStore) ListVariations(ctx context.Context, contractID string) ([]models.GovVariation, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at
+		SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at
 		FROM gov_variations WHERE contract_id = $1 ORDER BY created_at`, contractID)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (s *GovStore) ListVariations(ctx context.Context, contractID string) ([]mod
 // optional contract and status filters (the basis for the variations approval
 // queue). An empty filter matches everything.
 func (s *GovStore) ListAllVariations(ctx context.Context, contractID, status string) ([]models.GovVariation, error) {
-	q := `SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at
+	q := `SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at
 		FROM gov_variations`
 	args := []any{}
 	conds := []string{}
@@ -211,7 +211,7 @@ func (s *GovStore) UpdateVariation(ctx context.Context, v models.GovVariation) (
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_variations SET status=$2, stage=$3, approvals=$4::jsonb, updated_at=NOW()
 		WHERE id=$1
-		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at`,
+		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
 		v.ID, v.Status, v.Stage, app)
 	vv, err := scanVariation(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -229,10 +229,10 @@ func (s *GovStore) UpdateVariation(ctx context.Context, v models.GovVariation) (
 func (s *GovStore) UpdateVariationDetails(ctx context.Context, v models.GovVariation) (*models.GovVariation, error) {
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_variations SET number=$2, title=$3, amount=$4, extension_days=$5,
-			description=$6, reason=$7, impact=$8, updated_at=NOW()
+			description=$6, reason=$7, impact=$8, currency=$9, exchange_rate=$10, updated_at=NOW()
 		WHERE id=$1
-		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, created_at, updated_at`,
-		v.ID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact)
+		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
+		v.ID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Currency, v.ExchangeRate)
 	vv, err := scanVariation(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -243,6 +243,19 @@ func (s *GovStore) UpdateVariationDetails(ctx context.Context, v models.GovVaria
 // AddContractValue applies a variation's value impact to the contract total.
 func (s *GovStore) AddContractValue(ctx context.Context, contractID string, delta int64) error {
 	_, err := s.pool.Exec(ctx, `UPDATE gov_contracts SET value = value + $2, updated_at = NOW() WHERE id = $1`, contractID, delta)
+	return err
+}
+
+// AddContractOtherValue applies an approved variation priced in a currency
+// other than the contract's main one: it adds to that currency's entry in
+// other_values, creating it on first use.
+func (s *GovStore) AddContractOtherValue(ctx context.Context, contractID, currency string, delta int64) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE gov_contracts
+		   SET other_values = jsonb_set(COALESCE(other_values, '{}'::jsonb), ARRAY[$2::text],
+		           to_jsonb(COALESCE((other_values->>$2)::bigint, 0) + $3::bigint)),
+		       updated_at = NOW()
+		 WHERE id = $1`, contractID, currency, delta)
 	return err
 }
 
@@ -270,7 +283,7 @@ func scanVariation(row pgx.Row) (*models.GovVariation, error) {
 	var v models.GovVariation
 	var app []byte
 	if err := row.Scan(&v.ID, &v.ContractID, &v.Number, &v.Title, &v.Amount, &v.ExtensionDays,
-		&v.Description, &v.Reason, &v.Impact, &v.Status, &v.Stage, &app, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		&v.Description, &v.Reason, &v.Impact, &v.Status, &v.Stage, &app, &v.Currency, &v.ExchangeRate, &v.CreatedAt, &v.UpdatedAt); err != nil {
 		return nil, err
 	}
 	v.Approvals = []models.VariationApproval{}
@@ -310,7 +323,7 @@ func (s *GovStore) UpdatePaymentTx(ctx context.Context, p models.GovPayment) (*m
 	row := tx.QueryRow(ctx, `
 		UPDATE gov_payments SET stage=$2, status=$3, history=$4::jsonb, updated_at=NOW()
 		WHERE id=$1
-		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, created_at, updated_at`,
+		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Stage, p.Status, hist)
 	pp, err := scanPayment(row)
 	if errors.Is(err, pgx.ErrNoRows) {

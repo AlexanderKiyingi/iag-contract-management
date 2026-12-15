@@ -48,7 +48,23 @@ Topic: **`iag.commercial`** (source `iag.contract-management`)
 | `contracts.milestone.due_soon` | Jobs CLI finds milestone within reminder window |
 | `contracts.alert.raised` | Notification dispatch envelope (→ iag-notifications) |
 | `contracts.requisition.approved` | Governance requisition approved here → procurement imports it as **Pending Approval** and re-approves it against the department budget |
-| `contracts.requisition.converted` | Requisition converted into a contract |
+| `contracts.requisition.converted` | Requisition converted into a contract → procurement marks its copy of the request converted |
+| `contracts.payment.authorized` | Payment authorized → finance books the payable |
+| `contracts.payment.paid` | Payment paid → finance settles that payable; PM records the spend on the project |
+| `contracts.variation.approved` | Variation approved → PM updates the contract's value on the project |
+
+Fields that tie these to the other services:
+
+| Event | Link fields |
+|-------|-------------|
+| `contracts.requisition.approved` | `requisitionId`, `no`, `department`, `pmProjectId` |
+| `contracts.requisition.converted` | `requisitionId`, `no`, `contractId`, `contractNumber`, `contractor`, `value`, `currency`, `pmProjectId` |
+| `contracts.payment.authorized` / `.paid` | `paymentId`, `contractId`, `contractNumber`, `contractor`, `currency`, `department`, `pmProjectId` |
+| `contracts.variation.approved` | `variationId`, `contractId`, `contractNumber`, `amount`, `contractValue` (after the variation), `currency`, `pmProjectId` |
+
+Governance contracts tied to a project also publish `contracts.contract.created` / `.updated` / `.status_changed` / `.deleted` with `no`, `name`, `status`, `pmProjectId`, `contractId`, `value` and `currency`, which PM uses to link the contract to the project.
+
+`pmProjectId` is empty when the contract or requisition has no Project Management project.
 
 ### Consumed (group `iag.contract-management.commercial`, dedupe `contracts.processed_events`)
 

@@ -119,6 +119,7 @@ func (g *GovernanceController) CreatePayment(w http.ResponseWriter, r *http.Requ
 		retention = 100
 	}
 	p := models.NewPayment(models.NewGovID("GPAY"), ms.ID, contract.ID, amount, retention)
+	p.Currency = contract.EffectiveCurrency(ms.Currency)
 	created, err := g.gov.CreatePayment(r.Context(), p)
 	if err != nil {
 		views.WriteError(w, err)
@@ -239,22 +240,25 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 		if g.events == nil || !(authorized || paid) {
 			return nil
 		}
-		var contractor, number, currency string
+		var contractor, number, department, pmProjectID, mainCurrency string
+		currency := updated.Currency
 		if c, cerr := g.gov.GetContract(ctx, updated.ContractID); cerr == nil {
-			contractor, number, currency = c.Contractor, c.Number, c.Currency
+			contractor, number = c.Contractor, c.Number
+			mainCurrency = c.MainCurrency()
+			department, pmProjectID = c.Department, c.PMProjectID
+			// The payment's own currency. A payment line priced in a currency
+			// a variation added is booked in that currency, not the main one;
+			// without any currency finance booked every payable as UGX.
+			currency = c.EffectiveCurrency(updated.Currency)
 		}
-		// The contract's own currency. Without it finance booked every contract
-		// payable as UGX, so a payment on a USD contract became the same number
-		// of shillings.
-		if strings.TrimSpace(currency) == "" {
-			currency = "UGX"
-		}
+		currency = contractCurrency(currency)
 		if authorized {
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.authorized", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID,
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
-				"currency": currency,
+				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				"department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -263,7 +267,8 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.paid", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
-				"currency": currency,
+				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				"department": department, "pmProjectId": pmProjectID,
 			}, updated.ID); perr != nil {
 				return perr
 			}
@@ -352,8 +357,14 @@ func (g *GovernanceController) CreateVariation(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "title is required")
 		return
 	}
+	cur, ok := models.NormalizeCurrency(in.Currency)
+	if !ok || !models.ValidRate(in.ExchangeRate) {
+		views.Error(w, http.StatusBadRequest, "currency must be a three-letter code and exchangeRate zero or more")
+		return
+	}
 	v := models.NewVariation(models.NewGovID("GVAR"), c.ID, strings.TrimSpace(in.Number), strings.TrimSpace(in.Title),
 		in.Amount, in.ExtensionDays, in.Description, in.Reason, in.Impact, g.raiser(r), nowStamp())
+	v.Currency, v.ExchangeRate = variationRate(*c, cur, in.ExchangeRate)
 	created, err := g.gov.CreateVariation(r.Context(), v)
 	if err != nil {
 		views.WriteError(w, err)
@@ -388,8 +399,15 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 		return
 	}
 	if approved {
+		// A variation in the contract's main currency moves `value`; one in
+		// another currency adds to the contract's value in that currency.
+		vc, _ := g.gov.GetContract(r.Context(), updated.ContractID)
 		if updated.Amount != 0 {
-			_ = g.gov.AddContractValue(r.Context(), updated.ContractID, updated.Amount)
+			if vc == nil || vc.EffectiveCurrency(updated.Currency) == vc.MainCurrency() {
+				_ = g.gov.AddContractValue(r.Context(), updated.ContractID, updated.Amount)
+			} else {
+				_ = g.gov.AddContractOtherValue(r.Context(), updated.ContractID, vc.EffectiveCurrency(updated.Currency), updated.Amount)
+			}
 		}
 		// An approved time extension moves the contract's end date, as an
 		// approved value change moves its value.
@@ -398,10 +416,22 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 			newEnd, _ = g.gov.ExtendContractEnd(r.Context(), updated.ContractID, updated.ExtensionDays)
 		}
 		if g.events != nil {
-			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", map[string]any{
+			data := map[string]any{
 				"variationId": updated.ID, "contractId": updated.ContractID, "number": updated.Number,
 				"amount": updated.Amount, "extensionDays": updated.ExtensionDays, "endDate": newEnd,
-			}, updated.ID)
+			}
+			if c, cerr := g.gov.GetContract(r.Context(), updated.ContractID); cerr == nil {
+				data["contractNumber"] = c.Number
+				// currency is the variation's, since the amount is in it; the
+				// contract's own currency and values travel alongside.
+				data["currency"] = c.EffectiveCurrency(updated.Currency)
+				data["exchangeRate"] = updated.ExchangeRate
+				data["contractCurrency"] = c.MainCurrency()
+				data["pmProjectId"] = c.PMProjectID
+				data["contractValue"] = c.Value
+				data["contractOtherValues"] = otherValuesOrEmpty(c.OtherValues)
+			}
+			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", data, updated.ID)
 		}
 		msg := "Variation " + strings.TrimSpace(updated.Number) + " approved"
 		if newEnd != "" {
@@ -493,11 +523,36 @@ func (g *GovernanceController) PatchVariation(w http.ResponseWriter, r *http.Req
 	frozen := v.Stage > 1
 	if frozen {
 		if (p.Amount != nil && *p.Amount != v.Amount) ||
-			(p.ExtensionDays != nil && *p.ExtensionDays != v.ExtensionDays) {
+			(p.ExtensionDays != nil && *p.ExtensionDays != v.ExtensionDays) ||
+			(p.Currency != nil && !strings.EqualFold(strings.TrimSpace(*p.Currency), v.Currency)) ||
+			(p.ExchangeRate != nil && *p.ExchangeRate != v.ExchangeRate) {
 			views.Error(w, http.StatusConflict,
-				"amount and extensionDays are fixed once an approver has signed — reject and raise a new variation")
+				"amount, currency, exchangeRate and extensionDays are fixed once an approver has signed — reject and raise a new variation")
 			return
 		}
+	}
+	if p.Currency != nil || p.ExchangeRate != nil {
+		cur, rate := v.Currency, v.ExchangeRate
+		if p.Currency != nil {
+			c2, ok := models.NormalizeCurrency(*p.Currency)
+			if !ok {
+				views.Error(w, http.StatusBadRequest, "currency must be a three-letter code")
+				return
+			}
+			cur = c2
+		}
+		if p.ExchangeRate != nil {
+			if !models.ValidRate(*p.ExchangeRate) {
+				views.Error(w, http.StatusBadRequest, "exchangeRate must be zero or more")
+				return
+			}
+			rate = *p.ExchangeRate
+		}
+		c, err := g.gov.GetContract(r.Context(), v.ContractID)
+		if g.handleErr(w, err) {
+			return
+		}
+		v.Currency, v.ExchangeRate = variationRate(*c, cur, rate)
 	}
 	if p.Number != nil {
 		if strings.TrimSpace(*p.Number) == "" {
@@ -568,4 +623,27 @@ func (g *GovernanceController) RejectVariation(w http.ResponseWriter, r *http.Re
 	g.postContractSystem(updated.ContractID,
 		"Variation "+strings.TrimSpace(updated.Number)+" rejected: "+reason)
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// contractCurrency is the currency a contract's money is in; contracts saved
+// before currency existed are shillings.
+func contractCurrency(c string) string {
+	if c = strings.TrimSpace(c); c != "" {
+		return c
+	}
+	return "UGX"
+}
+
+// variationRate resolves a variation's currency and rate: blank is the
+// contract's main currency, the base currency is always 1, and a variation in
+// the main currency with no rate of its own takes the contract's.
+func variationRate(c models.GovContract, cur string, rate float64) (string, float64) {
+	cur = c.EffectiveCurrency(cur)
+	switch {
+	case cur == models.BaseCurrency:
+		rate = 1
+	case rate == 0 && cur == c.MainCurrency():
+		rate = c.ExchangeRate
+	}
+	return cur, rate
 }
