@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
+	"github.com/alvor-technologies/iag-contract-management/internal/outbox"
 )
 
 // NextContractNumber returns the next auto-generated governance contract number
@@ -155,7 +156,7 @@ func (s *GovStore) UpdateContract(ctx context.Context, c models.GovContract) (*m
 	if exec == "" {
 		exec = string(models.ExecNotStarted)
 	}
-	row := s.pool.QueryRow(ctx, `
+	row := s.queryRow(ctx, `
 		UPDATE gov_contracts SET
 			name=$2, contractor=$3, contractor_id=NULLIF($4,''), contractor_contact=$5, type=$6,
 			start_date=NULLIF($7,''), end_date=NULLIF($8,''), location=$9, pm=$10, department=$11,
@@ -457,4 +458,27 @@ func scanGovMilestone(row pgx.Row) (*models.GovMilestone, error) {
 		_ = json.Unmarshal(cr, &m.CompletionReport)
 	}
 	return &m, nil
+}
+
+// queryRow runs on the transaction carried on ctx (InTx), else on the pool.
+func (s *GovStore) queryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		return tx.QueryRow(ctx, sql, args...)
+	}
+	return s.pool.QueryRow(ctx, sql, args...)
+}
+
+// MoveMilestoneCurrency re-labels a contract's milestones priced in from
+// (or in the main currency, "") as to, when its main currency changes. The
+// amounts stay as entered: changing the currency corrects how the contract is
+// denominated, it does not convert it. Runs on the transaction on ctx.
+func (s *GovStore) MoveMilestoneCurrency(ctx context.Context, contractID, from, to string) error {
+	sql := `UPDATE gov_milestones SET currency=$3, updated_at=NOW()
+		WHERE contract_id=$1 AND (UPPER(currency)=$2 OR currency='')`
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		_, err := tx.Exec(ctx, sql, contractID, from, to)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, sql, contractID, from, to)
+	return err
 }

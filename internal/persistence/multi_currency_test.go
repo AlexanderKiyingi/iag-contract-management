@@ -1,6 +1,7 @@
 package persistence_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
@@ -64,5 +65,73 @@ func TestMultiCurrencyContract(t *testing.T) {
 	pp, err := gs.CreatePayment(ctx, p)
 	if err != nil || pp.Currency != "USD" {
 		t.Fatalf("payment: %+v %v", pp, err)
+	}
+}
+
+// Changing a contract's main currency moves its milestones in the old main
+// currency along, in one transaction, and leaves other-currency ones alone.
+func TestChangeContractCurrencyMovesMilestones(t *testing.T) {
+	gs, ctx, done := govTestStore(t)
+	defer done()
+
+	c, err := gs.CreateContract(ctx, models.GovContract{ID: "GCT-MC2", Number: "MC-2", Name: "Wrong currency",
+		Value: 50_000, Currency: "UGX", ExchangeRate: 1, Status: models.GovDraft})
+	if err != nil {
+		t.Fatalf("create contract: %v", err)
+	}
+	for _, m := range []models.GovMilestone{
+		{ID: "GMS-MC2a", ContractID: c.ID, Name: "Deposit", Value: 10_000, Currency: "UGX", Status: "Pending"},
+		{ID: "GMS-MC2b", ContractID: c.ID, Name: "Balance", Value: 40_000, Currency: "", Status: "Pending"},
+		{ID: "GMS-MC2c", ContractID: c.ID, Name: "Spares", Value: 900, Currency: "EUR", Status: "Pending"},
+	} {
+		if _, err := gs.CreateMilestone(ctx, m); err != nil {
+			t.Fatalf("create milestone %s: %v", m.ID, err)
+		}
+	}
+
+	c.Currency, c.ExchangeRate = "USD", 3712.5
+	if err := gs.InTx(ctx, func(ctx context.Context) error {
+		if _, err := gs.UpdateContract(ctx, *c); err != nil {
+			return err
+		}
+		return gs.MoveMilestoneCurrency(ctx, c.ID, "UGX", "USD")
+	}); err != nil {
+		t.Fatalf("change currency: %v", err)
+	}
+
+	got, err := gs.GetContract(ctx, c.ID)
+	if err != nil || got.Currency != "USD" || got.ExchangeRate != 3712.5 {
+		t.Fatalf("contract after change: %+v %v", got, err)
+	}
+	ms, err := gs.ListMilestones(ctx, c.ID)
+	if err != nil {
+		t.Fatalf("list milestones: %v", err)
+	}
+	want := map[string]string{"GMS-MC2a": "USD", "GMS-MC2b": "USD", "GMS-MC2c": "EUR"}
+	for _, m := range ms {
+		if want[m.ID] != m.Currency {
+			t.Errorf("milestone %s currency = %q, want %q", m.ID, m.Currency, want[m.ID])
+		}
+	}
+
+	// A failure inside the transaction leaves both untouched.
+	c.Currency = "KES"
+	_ = gs.InTx(ctx, func(ctx context.Context) error {
+		if _, err := gs.UpdateContract(ctx, *c); err != nil {
+			return err
+		}
+		if err := gs.MoveMilestoneCurrency(ctx, c.ID, "USD", "KES"); err != nil {
+			return err
+		}
+		return context.Canceled
+	})
+	if got, _ := gs.GetContract(ctx, c.ID); got.Currency != "USD" {
+		t.Fatalf("rolled-back change stuck: %s", got.Currency)
+	}
+	ms, _ = gs.ListMilestones(ctx, c.ID)
+	for _, m := range ms {
+		if m.ID == "GMS-MC2a" && m.Currency != "USD" {
+			t.Fatalf("rolled-back milestone move stuck: %s", m.Currency)
+		}
 	}
 }

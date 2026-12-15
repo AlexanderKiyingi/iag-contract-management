@@ -225,6 +225,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 
 	prevStatus := existing.Status
 	statusChanged := false
+	var moveCurrency [2]string // {from, to} when the main currency changes
 	if p.Status != nil && *p.Status != existing.Status {
 		if !p.Status.Valid() {
 			views.Error(w, http.StatusBadRequest, "invalid status")
@@ -274,6 +275,21 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 				views.Error(w, http.StatusConflict, "this contract already holds "+cur+" from approved variations; it cannot also be its main currency")
 				return
 			}
+			// Payments already raised in the old currency are on their way to
+			// finance in it; relabelling the contract would strand them.
+			pays, perr := g.gov.ListPayments(r.Context(), existing.ID, "")
+			if perr != nil {
+				views.WriteError(w, perr)
+				return
+			}
+			for _, pay := range pays {
+				if existing.EffectiveCurrency(pay.Currency) == existing.MainCurrency() {
+					views.Error(w, http.StatusConflict, "payments have already been raised on this contract in "+existing.MainCurrency()+
+						", so its currency can no longer change. To add value in "+cur+", approve a variation priced in "+cur+".")
+					return
+				}
+			}
+			moveCurrency = [2]string{existing.MainCurrency(), cur}
 		}
 		p.Currency = &cur
 	}
@@ -289,10 +305,31 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 			Action: "Status changed: " + string(prevStatus) + " → " + string(existing.Status),
 		})
 	}
-	updated, err := g.gov.UpdateContract(r.Context(), *existing)
+	// A currency change moves the milestones priced in the old main currency
+	// with it, in the same transaction, so none is left in a currency the
+	// contract no longer holds.
+	var updated *models.GovContract
+	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
+		u, uerr := g.gov.UpdateContract(ctx, *existing)
+		if uerr != nil {
+			return uerr
+		}
+		updated = u
+		if moveCurrency[1] != "" {
+			return g.gov.MoveMilestoneCurrency(ctx, existing.ID, moveCurrency[0], moveCurrency[1])
+		}
+		return nil
+	})
 	if err != nil {
 		views.WriteError(w, err)
 		return
+	}
+	if moveCurrency[1] != "" {
+		for i := range existing.Milestones {
+			if existing.Milestones[i].Currency == "" || strings.EqualFold(existing.Milestones[i].Currency, moveCurrency[0]) {
+				existing.Milestones[i].Currency = moveCurrency[1]
+			}
+		}
 	}
 	updated.Milestones = existing.Milestones
 	if statusChanged {
