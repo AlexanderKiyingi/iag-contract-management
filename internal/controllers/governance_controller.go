@@ -202,7 +202,7 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		return
 	}
 	g.publishStatus(r, *created, "", created.Status)
-	g.publishPMProjectLink(r, *created, events.TypeContractCreated)
+	g.publishPMProjectLink(r, *created, events.TypeContractCreated, "")
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
 	}
@@ -224,6 +224,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	}
 
 	prevStatus := existing.Status
+	prevProject := existing.PMProjectID
 	statusChanged := false
 	var moveCurrency [2]string // {from, to} when the main currency changes
 	if p.Status != nil && *p.Status != existing.Status {
@@ -336,8 +337,9 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 		g.publishStatus(r, *updated, prevStatus, updated.Status)
 	}
 	// Keep the PM project link in sync (name/status/link changes); the consumer
-	// upserts the contract onto its project.
-	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated)
+	// upserts the contract onto its project, and detaches it from the project
+	// it left when the link moved or was removed.
+	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated, prevProject)
 	if statusChanged {
 		g.postContractSystem(updated.ID,
 			"Status changed: "+string(prevStatus)+" → "+string(updated.Status)+" (by "+g.actor(r)+")")
@@ -357,7 +359,7 @@ func (g *GovernanceController) DeleteContract(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if existing != nil {
-		g.publishPMProjectLink(r, *existing, events.TypeContractDeleted)
+		g.publishPMProjectLink(r, *existing, events.TypeContractDeleted, "")
 	}
 	views.NoContent(w)
 }
@@ -562,12 +564,15 @@ func (g *GovernanceController) publishStatus(r *http.Request, c models.GovContra
 // publishPMProjectLink emits a project-management-consumable contract lifecycle
 // event so the PM service can attach/detach this contract on its parent project.
 // It reuses the legacy contracts.contract.* event types (the PM consumer keys on
-// pmProjectId) and only fires when the contract is actually linked to a project.
-func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.GovContract, eventType string) {
-	if g.events == nil || strings.TrimSpace(c.PMProjectID) == "" {
+// pmProjectId) and fires when the contract is linked to a project, or was until
+// this change (prevProject): then pmProjectId is the new project ("" when
+// unlinked) and previousPmProjectId the one it left, so PM can detach it there.
+func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.GovContract, eventType, prevProject string) {
+	now, prev := strings.TrimSpace(c.PMProjectID), strings.TrimSpace(prevProject)
+	if g.events == nil || (now == "" && prev == "") {
 		return
 	}
-	g.events.PublishCommercial(r.Context(), eventType, map[string]any{
+	data := map[string]any{
 		"no":          c.Number,
 		"name":        c.Name,
 		"status":      string(c.Status),
@@ -578,7 +583,11 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 		// What approved variations added in other currencies, so the project
 		// shows the whole contract, not only its main-currency value.
 		"otherValues": otherValuesOrEmpty(c.OtherValues),
-	}, c.ID)
+	}
+	if prev != "" && prev != now {
+		data["previousPmProjectId"] = prev
+	}
+	g.events.PublishCommercial(r.Context(), eventType, data, c.ID)
 }
 
 func nowStamp() string { return time.Now().UTC().Format("02 Jan 2006 15:04") }
