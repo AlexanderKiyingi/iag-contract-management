@@ -391,14 +391,23 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 		if updated.Amount != 0 {
 			_ = g.gov.AddContractValue(r.Context(), updated.ContractID, updated.Amount)
 		}
+		// An approved time extension moves the contract's end date, as an
+		// approved value change moves its value.
+		newEnd := ""
+		if updated.ExtensionDays != 0 {
+			newEnd, _ = g.gov.ExtendContractEnd(r.Context(), updated.ContractID, updated.ExtensionDays)
+		}
 		if g.events != nil {
 			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", map[string]any{
 				"variationId": updated.ID, "contractId": updated.ContractID, "number": updated.Number,
-				"amount": updated.Amount, "extensionDays": updated.ExtensionDays,
+				"amount": updated.Amount, "extensionDays": updated.ExtensionDays, "endDate": newEnd,
 			}, updated.ID)
 		}
-		g.postContractSystem(updated.ContractID,
-			"Variation "+strings.TrimSpace(updated.Number)+" approved")
+		msg := "Variation " + strings.TrimSpace(updated.Number) + " approved"
+		if newEnd != "" {
+			msg += "; end date moved to " + newEnd
+		}
+		g.postContractSystem(updated.ContractID, msg)
 	}
 	g.notifyGovDecision(r.Context(), "Variation "+strings.TrimSpace(updated.Number),
 		updated.ID, outcomeFor(approved), updated.Stage, "")
