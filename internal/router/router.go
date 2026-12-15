@@ -198,6 +198,8 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.POST("/budgets", wrap(mvc.Governance.UpsertBudget))
 	gov.PATCH("/budgets/:code", wrap(mvc.Governance.PatchBudget))
 	gov.DELETE("/budgets/:code", wrap(mvc.Governance.DeleteBudget))
+	gov.POST("/budgets/:code/close", wrap(mvc.Governance.CloseBudget))
+	gov.POST("/budgets/:code/reopen", wrap(mvc.Governance.ReopenBudget))
 
 	gov.GET("/contracts/:id/closeout", wrap(mvc.Governance.GetCloseout))
 	gov.PUT("/contracts/:id/closeout", wrap(mvc.Governance.UpsertCloseout))
