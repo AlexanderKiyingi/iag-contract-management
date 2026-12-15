@@ -426,7 +426,7 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 				data["contractCurrency"] = c.MainCurrency()
 				data["pmProjectId"] = c.PMProjectID
 				data["contractValue"] = c.Value
-				data["contractOtherValues"] = c.OtherValues
+				data["contractOtherValues"] = otherValuesOrEmpty(c.OtherValues)
 			}
 			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", data, updated.ID)
 		}

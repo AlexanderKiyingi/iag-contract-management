@@ -538,6 +538,9 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 		"contractId":  c.ID,
 		"value":       c.Value,
 		"currency":    contractCurrency(c.Currency),
+		// What approved variations added in other currencies, so the project
+		// shows the whole contract, not only its main-currency value.
+		"otherValues": otherValuesOrEmpty(c.OtherValues),
 	}, c.ID)
 }
 
@@ -675,4 +678,12 @@ func normalizeContractRate(c *models.GovContract) {
 func noValueIn(c models.GovContract, cur string) string {
 	return "contract " + c.Number + " has no value in " + c.EffectiveCurrency(cur) +
 		"; its value is in " + c.MainCurrency() + ". Approve a variation priced in " + c.EffectiveCurrency(cur) + " first."
+}
+
+// otherValuesOrEmpty keeps the event field an object ({}), never null.
+func otherValuesOrEmpty(m map[string]int64) map[string]int64 {
+	if m == nil {
+		return map[string]int64{}
+	}
+	return m
 }
