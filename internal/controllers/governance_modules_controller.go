@@ -289,7 +289,7 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 		views.WriteError(w, err)
 		return
 	}
-	g.publishPMProjectLink(r, *created, events.TypeContractCreated)
+	g.publishPMProjectLink(r, *created, events.TypeContractCreated, "")
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
 	}

@@ -41,7 +41,7 @@ Topic: **`iag.commercial`** (source `iag.contract-management`)
 | Type | When |
 |------|------|
 | `contracts.contract.created` | Contract created |
-| `contracts.contract.updated` | Contract patched |
+| `contracts.contract.updated` | Contract patched while linked to a PM project, or when it leaves one (`pmProjectId` "" = unlinked; `previousPmProjectId` = the project it left) |
 | `contracts.contract.status_changed` | Status field changed |
 | `contracts.contract.deleted` | Contract deleted |
 | `contracts.assistance.requested` | Assistance message posted |
