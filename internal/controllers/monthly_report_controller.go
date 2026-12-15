@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
+	"github.com/alvor-technologies/iag-contract-management/internal/persistence"
 	"github.com/alvor-technologies/iag-contract-management/internal/views"
 )
 
@@ -177,6 +179,7 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	wasActive := contractorActive(existing.Status)
 	p.ApplyTo(existing)
 	if p.PartyID != nil {
 		partyID, ok := validPartyID(w, *p.PartyID)
@@ -192,16 +195,47 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		views.WriteError(w, err)
 		return
 	}
+	switch nowActive := contractorActive(updated.Status); {
+	case wasActive && !nowActive:
+		g.publishContractor(r, "contracts.contractor.deactivated", updated)
+	case !wasActive && nowActive:
+		g.publishContractor(r, "contracts.contractor.reactivated", updated)
+	}
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// contractorActive reads the free-text status: blank and "Active" are active,
+// anything else (Inactive, Suspended, Blacklisted) is not.
+func contractorActive(status string) bool {
+	s := strings.TrimSpace(status)
+	return s == "" || strings.EqualFold(s, "Active")
+}
+
+// publishContractor tells other services a contractor was retired, brought
+// back or deleted. Finance AP books contract payments under the contractor's
+// name, so it is the expected listener.
+func (g *GovernanceController) publishContractor(r *http.Request, event string, c *models.GovContractor) {
+	if g.events == nil || c == nil {
+		return
+	}
+	g.events.PublishCommercial(r.Context(), event, map[string]any{
+		"contractorId": c.ID, "name": c.Name, "company": c.Company, "code": c.Code, "status": c.Status,
+	}, c.ID)
 }
 
 func (g *GovernanceController) DeleteContractor(w http.ResponseWriter, r *http.Request) {
 	if !requirePerm(r.Context(), g.model, w, "contractors.delete") {
 		return
 	}
-	if g.handleErr(w, g.gov.DeleteContractor(r.Context(), pathSegmentAfter(r, "contractors"))) {
+	id := pathSegmentAfter(r, "contractors")
+	existing, err := g.gov.GetContractor(r.Context(), id)
+	if g.handleErr(w, err) {
 		return
 	}
+	if g.handleErr(w, g.gov.DeleteContractor(r.Context(), id)) {
+		return
+	}
+	g.publishContractor(r, "contracts.contractor.deleted", existing)
 	views.NoContent(w)
 }
 
@@ -451,7 +485,8 @@ func (g *GovernanceController) ListChallenges(w http.ResponseWriter, r *http.Req
 	if !requirePerm(r.Context(), g.model, w, "challenges.read") {
 		return
 	}
-	list, err := g.gov.ListChallenges(r.Context(), strings.TrimSpace(r.URL.Query().Get("period")))
+	q := r.URL.Query()
+	list, err := g.gov.ListChallenges(r.Context(), strings.TrimSpace(q.Get("period")), strings.TrimSpace(q.Get("contractId")))
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -487,8 +522,13 @@ func (g *GovernanceController) CreateChallenge(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "description is required")
 		return
 	}
+	contractID, ok := g.challengeContract(w, r, in.ContractID, "")
+	if !ok {
+		return
+	}
 	created, err := g.gov.CreateChallenge(r.Context(), models.Challenge{
 		ID:          models.NewGovID("GCHL"),
+		ContractID:  contractID,
 		Period:      strings.TrimSpace(in.Period),
 		Category:    in.Category,
 		Description: strings.TrimSpace(in.Description),
@@ -527,12 +567,38 @@ func (g *GovernanceController) UpdateChallenge(w http.ResponseWriter, r *http.Re
 	}
 	existing.Action = in.Action
 	existing.Owner = in.Owner
+	contractID, ok := g.challengeContract(w, r, in.ContractID, existing.ContractID)
+	if !ok {
+		return
+	}
+	existing.ContractID = contractID
 	updated, err := g.gov.UpdateChallenge(r.Context(), *existing)
 	if err != nil {
 		views.WriteError(w, err)
 		return
 	}
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// challengeContract resolves the contract a challenge names: nil keeps current,
+// "" unlinks, anything else must be a contract that exists (404 otherwise).
+func (g *GovernanceController) challengeContract(w http.ResponseWriter, r *http.Request, in *string, current string) (string, bool) {
+	if in == nil {
+		return current, true
+	}
+	id := strings.TrimSpace(*in)
+	if id == "" || id == current {
+		return id, true
+	}
+	if _, err := g.gov.GetContract(r.Context(), id); err != nil {
+		if errors.Is(err, persistence.ErrGovNotFound) {
+			views.Error(w, http.StatusBadRequest, "contractId: no such contract")
+			return "", false
+		}
+		views.WriteError(w, err)
+		return "", false
+	}
+	return id, true
 }
 
 func (g *GovernanceController) DeleteChallenge(w http.ResponseWriter, r *http.Request) {

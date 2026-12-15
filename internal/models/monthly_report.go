@@ -265,11 +265,12 @@ type ValuationInput struct {
 
 // ----- Challenges register (report-level, period-scoped) -----
 
-// Challenge is a cross-cutting issue from the monthly report: an issue category,
-// who it affects, the recommended action, and the owner. Not tied to a single
-// contract, so it is period-scoped rather than contract-scoped.
+// Challenge is an issue from the monthly report: an issue category, who it
+// affects, the recommended action, and the owner. It is period-scoped, and may
+// also name the contract it is about (ContractID); "" means report-wide.
 type Challenge struct {
 	ID          string    `json:"id"`
+	ContractID  string    `json:"contractId"`
 	Period      string    `json:"period"`
 	Seq         int       `json:"seq"`
 	Category    string    `json:"category"`
@@ -283,13 +284,16 @@ type Challenge struct {
 }
 
 type ChallengeInput struct {
-	Period      string `json:"period"`
-	Category    string `json:"category"`
-	Description string `json:"description"`
-	Affected    string `json:"affected"`
-	Priority    string `json:"priority"`
-	Action      string `json:"action"`
-	Owner       string `json:"owner"`
+	// ContractID links the challenge to a contract. On update, leaving it out
+	// keeps the current link and "" removes it.
+	ContractID  *string `json:"contractId"`
+	Period      string  `json:"period"`
+	Category    string  `json:"category"`
+	Description string  `json:"description"`
+	Affected    string  `json:"affected"`
+	Priority    string  `json:"priority"`
+	Action      string  `json:"action"`
+	Owner       string  `json:"owner"`
 }
 
 // ----- Action-item tracker (report-level, period-scoped) -----

@@ -132,3 +132,19 @@ func clamp(v, min, max int) int {
 	}
 	return v
 }
+
+// contractDeletable allows deleting a zone-works contract only while it is
+// still being planned and nothing has been paid or done on it. Past that,
+// other services hold it (finance payables, procurement requisitions, CRM
+// quotes, project-management links), so it is put On Hold or Complete
+// instead of being deleted.
+func contractDeletable(c Contract) error {
+	if c.Status != StatusPlanning && c.Status != "" {
+		return &RefusedError{Msg: "contract " + c.No + " is " + string(c.Status) +
+			"; only a contract still in Planning can be deleted. Put it On Hold or mark it Complete instead."}
+	}
+	if c.Paid > 0 || c.Prog > 0 {
+		return &RefusedError{Msg: "contract " + c.No + " has payments or progress recorded; it cannot be deleted. Put it On Hold instead."}
+	}
+	return nil
+}

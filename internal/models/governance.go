@@ -191,10 +191,12 @@ type CompletionReport struct {
 // ----- aggregates -----
 
 type GovMilestone struct {
-	ID               string            `json:"id"`
-	ContractID       string            `json:"contractId"`
-	Name             string            `json:"name"`
-	Value            int64             `json:"value"`
+	ID         string `json:"id"`
+	ContractID string `json:"contractId"`
+	Name       string `json:"name"`
+	Value      int64  `json:"value"`
+	// Currency of Value; "" is the contract's main currency.
+	Currency         string            `json:"currency"`
 	TargetDate       string            `json:"targetDate,omitempty"`
 	Status           string            `json:"status"`
 	Scope            []ScopeItem       `json:"scope"`
@@ -223,7 +225,14 @@ type GovContract struct {
 	Value             int64  `json:"value"`
 	// Currency is the ISO-ish code the value/milestones/payments are in
 	// (e.g. UGX, USD, EUR). Empty defaults to UGX.
-	Currency          string          `json:"currency,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	// OtherValues is value in currencies other than Currency, added by
+	// approved variations priced in them: {"USD": 40000}. Read-only to
+	// clients; only variation approval writes it.
+	OtherValues map[string]int64 `json:"otherValues"`
+	// ExchangeRate is UGX per 1 unit of Currency (1 for UGX; 0 = not set),
+	// the rate agreed on the contract, as finance records rates.
+	ExchangeRate      float64         `json:"exchangeRate"`
 	Retention         int             `json:"retention"`
 	Status            GovStatus       `json:"status"`
 	ExecutionStatus   ExecutionStatus `json:"executionStatus,omitempty"`
@@ -261,6 +270,7 @@ type GovContractInput struct {
 	Department        string          `json:"department"`
 	Value             int64           `json:"value"`
 	Currency          string          `json:"currency"`
+	ExchangeRate      float64         `json:"exchangeRate"`
 	Retention         int             `json:"retention"`
 	Status            GovStatus       `json:"status"`
 	ExecutionStatus   ExecutionStatus `json:"executionStatus"`
@@ -289,6 +299,7 @@ type GovContractPatch struct {
 	Department        *string          `json:"department,omitempty"`
 	Value             *int64           `json:"value,omitempty"`
 	Currency          *string          `json:"currency,omitempty"`
+	ExchangeRate      *float64         `json:"exchangeRate,omitempty"`
 	Retention         *int             `json:"retention,omitempty"`
 	Status            *GovStatus       `json:"status,omitempty"`
 	ExecutionStatus   *ExecutionStatus `json:"executionStatus,omitempty"`
@@ -308,6 +319,7 @@ type GovMilestoneInput struct {
 	ContractID   string          `json:"contractId"`
 	Name         string          `json:"name"`
 	Value        int64           `json:"value"`
+	Currency     string          `json:"currency"`
 	TargetDate   string          `json:"targetDate"`
 	Status       string          `json:"status"`
 	Scope        []ScopeItem     `json:"scope"`
@@ -325,6 +337,7 @@ type GovMilestonePatch struct {
 	ContractID       *string           `json:"contractId,omitempty"`
 	Name             *string           `json:"name,omitempty"`
 	Value            *int64            `json:"value,omitempty"`
+	Currency         *string           `json:"currency,omitempty"`
 	TargetDate       *string           `json:"targetDate,omitempty"`
 	Status           *string           `json:"status,omitempty"`
 	Scope            *[]ScopeItem      `json:"scope,omitempty"`

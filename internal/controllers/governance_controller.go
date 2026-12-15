@@ -163,6 +163,11 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		views.Error(w, http.StatusBadRequest, "invalid executionStatus")
 		return
 	}
+	cur, ok := models.NormalizeCurrency(in.Currency)
+	if !ok || !models.ValidRate(in.ExchangeRate) {
+		views.Error(w, http.StatusBadRequest, "currency must be a three-letter code and exchangeRate zero or more")
+		return
+	}
 	c := models.GovContract{
 		ID:                models.NewGovID("GCT"),
 		Number:            number,
@@ -177,7 +182,8 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		PM:                in.PM,
 		Department:        in.Department,
 		Value:             in.Value,
-		Currency:          strings.ToUpper(strings.TrimSpace(in.Currency)),
+		Currency:          cur,
+		ExchangeRate:      in.ExchangeRate,
 		Retention:         in.Retention,
 		Status:            status,
 		ExecutionStatus:   execStatus,
@@ -189,13 +195,14 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		Documents:         in.Documents,
 		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: in.PM, Action: "Contract created in " + string(status) + " status"}},
 	}
+	normalizeContractRate(&c)
 	created, err := g.gov.CreateContract(r.Context(), c)
 	if err != nil {
 		views.WriteError(w, err)
 		return
 	}
 	g.publishStatus(r, *created, "", created.Status)
-	g.publishPMProjectLink(r, *created, events.TypeContractCreated)
+	g.publishPMProjectLink(r, *created, events.TypeContractCreated, "")
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
 	}
@@ -217,7 +224,9 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	}
 
 	prevStatus := existing.Status
+	prevProject := existing.PMProjectID
 	statusChanged := false
+	var moveCurrency [2]string // {from, to} when the main currency changes
 	if p.Status != nil && *p.Status != existing.Status {
 		if !p.Status.Valid() {
 			views.Error(w, http.StatusBadRequest, "invalid status")
@@ -254,6 +263,42 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 		p.Number = &number
 	}
 
+	if p.Currency != nil {
+		cur, ok := models.NormalizeCurrency(*p.Currency)
+		if !ok {
+			views.Error(w, http.StatusBadRequest, "currency must be a three-letter code")
+			return
+		}
+		// Value already held in that currency came from approved variations;
+		// making it the main currency would leave two figures for one currency.
+		if cur != "" && cur != existing.MainCurrency() {
+			if _, held := existing.OtherValues[cur]; held {
+				views.Error(w, http.StatusConflict, "this contract already holds "+cur+" from approved variations; it cannot also be its main currency")
+				return
+			}
+			// Payments already raised in the old currency are on their way to
+			// finance in it; relabelling the contract would strand them.
+			pays, perr := g.gov.ListPayments(r.Context(), existing.ID, "")
+			if perr != nil {
+				views.WriteError(w, perr)
+				return
+			}
+			for _, pay := range pays {
+				if existing.EffectiveCurrency(pay.Currency) == existing.MainCurrency() {
+					views.Error(w, http.StatusConflict, "payments have already been raised on this contract in "+existing.MainCurrency()+
+						", so its currency can no longer change. To add value in "+cur+", approve a variation priced in "+cur+".")
+					return
+				}
+			}
+			moveCurrency = [2]string{existing.MainCurrency(), cur}
+		}
+		p.Currency = &cur
+	}
+	if p.ExchangeRate != nil && !models.ValidRate(*p.ExchangeRate) {
+		views.Error(w, http.StatusBadRequest, "exchangeRate must be zero or more")
+		return
+	}
+
 	applyContractPatch(existing, p)
 	if statusChanged {
 		existing.Activity = append(existing.Activity, models.GovActivity{
@@ -261,18 +306,40 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 			Action: "Status changed: " + string(prevStatus) + " → " + string(existing.Status),
 		})
 	}
-	updated, err := g.gov.UpdateContract(r.Context(), *existing)
+	// A currency change moves the milestones priced in the old main currency
+	// with it, in the same transaction, so none is left in a currency the
+	// contract no longer holds.
+	var updated *models.GovContract
+	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
+		u, uerr := g.gov.UpdateContract(ctx, *existing)
+		if uerr != nil {
+			return uerr
+		}
+		updated = u
+		if moveCurrency[1] != "" {
+			return g.gov.MoveMilestoneCurrency(ctx, existing.ID, moveCurrency[0], moveCurrency[1])
+		}
+		return nil
+	})
 	if err != nil {
 		views.WriteError(w, err)
 		return
+	}
+	if moveCurrency[1] != "" {
+		for i := range existing.Milestones {
+			if existing.Milestones[i].Currency == "" || strings.EqualFold(existing.Milestones[i].Currency, moveCurrency[0]) {
+				existing.Milestones[i].Currency = moveCurrency[1]
+			}
+		}
 	}
 	updated.Milestones = existing.Milestones
 	if statusChanged {
 		g.publishStatus(r, *updated, prevStatus, updated.Status)
 	}
 	// Keep the PM project link in sync (name/status/link changes); the consumer
-	// upserts the contract onto its project.
-	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated)
+	// upserts the contract onto its project, and detaches it from the project
+	// it left when the link moved or was removed.
+	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated, prevProject)
 	if statusChanged {
 		g.postContractSystem(updated.ID,
 			"Status changed: "+string(prevStatus)+" → "+string(updated.Status)+" (by "+g.actor(r)+")")
@@ -292,7 +359,7 @@ func (g *GovernanceController) DeleteContract(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if existing != nil {
-		g.publishPMProjectLink(r, *existing, events.TypeContractDeleted)
+		g.publishPMProjectLink(r, *existing, events.TypeContractDeleted, "")
 	}
 	views.NoContent(w)
 }
@@ -362,9 +429,18 @@ func (g *GovernanceController) CreateMilestone(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "invalid milestone status")
 		return
 	}
+	cur, ok := models.NormalizeCurrency(in.Currency)
+	if !ok {
+		views.Error(w, http.StatusBadRequest, "currency must be a three-letter code")
+		return
+	}
+	if !c.Holds(cur) {
+		views.Error(w, http.StatusConflict, noValueIn(*c, cur))
+		return
+	}
 	m := models.GovMilestone{
 		ID: models.NewGovID("GMS"), ContractID: c.ID, Name: strings.TrimSpace(in.Name),
-		Value: in.Value, TargetDate: in.TargetDate, Status: status,
+		Value: in.Value, Currency: c.EffectiveCurrency(cur), TargetDate: in.TargetDate, Status: status,
 		Scope: in.Scope, Deliverables: in.Deliverables, Checklist: in.Checklist,
 		Docs: in.Docs, Comments: in.Comments,
 	}
@@ -405,6 +481,29 @@ func (g *GovernanceController) PatchMilestone(w http.ResponseWriter, r *http.Req
 		}
 		existing.ContractID = target
 	}
+	if p.Currency != nil {
+		cur, ok := models.NormalizeCurrency(*p.Currency)
+		if !ok {
+			views.Error(w, http.StatusBadRequest, "currency must be a three-letter code")
+			return
+		}
+		c, err := g.gov.GetContract(r.Context(), existing.ContractID)
+		if g.handleErr(w, err) {
+			return
+		}
+		cur = c.EffectiveCurrency(cur)
+		if cur != c.EffectiveCurrency(existing.Currency) {
+			if pay, err := g.gov.GetPaymentByMilestone(r.Context(), existing.ID); err == nil && pay != nil {
+				views.Error(w, http.StatusConflict, "this payment is already raised in "+c.EffectiveCurrency(pay.Currency)+"; its currency can no longer change")
+				return
+			}
+			if !c.Holds(cur) {
+				views.Error(w, http.StatusConflict, noValueIn(*c, cur))
+				return
+			}
+		}
+		existing.Currency = cur
+	}
 	applyMilestonePatch(existing, p)
 	updated, err := g.gov.UpdateMilestone(r.Context(), *existing)
 	if err != nil {
@@ -434,6 +533,11 @@ func (g *GovernanceController) handleErr(w http.ResponseWriter, err error) bool 
 		views.Error(w, http.StatusNotFound, "not found")
 		return true
 	}
+	var refused *models.RefusedError
+	if errors.As(err, &refused) {
+		views.Error(w, http.StatusConflict, refused.Msg)
+		return true
+	}
 	if errors.Is(err, persistence.ErrGovInUse) {
 		views.Error(w, http.StatusConflict, "still referenced by contracts or valuations; remove those first")
 		return true
@@ -460,12 +564,15 @@ func (g *GovernanceController) publishStatus(r *http.Request, c models.GovContra
 // publishPMProjectLink emits a project-management-consumable contract lifecycle
 // event so the PM service can attach/detach this contract on its parent project.
 // It reuses the legacy contracts.contract.* event types (the PM consumer keys on
-// pmProjectId) and only fires when the contract is actually linked to a project.
-func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.GovContract, eventType string) {
-	if g.events == nil || strings.TrimSpace(c.PMProjectID) == "" {
+// pmProjectId) and fires when the contract is linked to a project, or was until
+// this change (prevProject): then pmProjectId is the new project ("" when
+// unlinked) and previousPmProjectId the one it left, so PM can detach it there.
+func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.GovContract, eventType, prevProject string) {
+	now, prev := strings.TrimSpace(c.PMProjectID), strings.TrimSpace(prevProject)
+	if g.events == nil || (now == "" && prev == "") {
 		return
 	}
-	g.events.PublishCommercial(r.Context(), eventType, map[string]any{
+	data := map[string]any{
 		"no":          c.Number,
 		"name":        c.Name,
 		"status":      string(c.Status),
@@ -473,7 +580,14 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 		"contractId":  c.ID,
 		"value":       c.Value,
 		"currency":    contractCurrency(c.Currency),
-	}, c.ID)
+		// What approved variations added in other currencies, so the project
+		// shows the whole contract, not only its main-currency value.
+		"otherValues": otherValuesOrEmpty(c.OtherValues),
+	}
+	if prev != "" && prev != now {
+		data["previousPmProjectId"] = prev
+	}
+	g.events.PublishCommercial(r.Context(), eventType, data, c.ID)
 }
 
 func nowStamp() string { return time.Now().UTC().Format("02 Jan 2006 15:04") }
@@ -515,6 +629,10 @@ func applyContractPatch(c *models.GovContract, p models.GovContractPatch) {
 	if p.Currency != nil {
 		c.Currency = strings.ToUpper(strings.TrimSpace(*p.Currency))
 	}
+	if p.ExchangeRate != nil {
+		c.ExchangeRate = *p.ExchangeRate
+	}
+	normalizeContractRate(c)
 	if p.Retention != nil {
 		c.Retention = *p.Retention
 	}
@@ -592,4 +710,26 @@ func applyMilestonePatch(m *models.GovMilestone, p models.GovMilestonePatch) {
 	if p.CompletionReport != nil {
 		m.CompletionReport = p.CompletionReport
 	}
+}
+
+// normalizeContractRate keeps a base-currency contract's rate at 1. Any other
+// currency keeps what the user set; 0 means no rate yet, never 1:1.
+func normalizeContractRate(c *models.GovContract) {
+	if c.MainCurrency() == models.BaseCurrency {
+		c.ExchangeRate = 1
+	}
+}
+
+// noValueIn explains why a payment line cannot be in cur.
+func noValueIn(c models.GovContract, cur string) string {
+	return "contract " + c.Number + " has no value in " + c.EffectiveCurrency(cur) +
+		"; its value is in " + c.MainCurrency() + ". Approve a variation priced in " + c.EffectiveCurrency(cur) + " first."
+}
+
+// otherValuesOrEmpty keeps the event field an object ({}), never null.
+func otherValuesOrEmpty(m map[string]int64) map[string]int64 {
+	if m == nil {
+		return map[string]int64{}
+	}
+	return m
 }

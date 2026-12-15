@@ -198,6 +198,8 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.POST("/budgets", wrap(mvc.Governance.UpsertBudget))
 	gov.PATCH("/budgets/:code", wrap(mvc.Governance.PatchBudget))
 	gov.DELETE("/budgets/:code", wrap(mvc.Governance.DeleteBudget))
+	gov.POST("/budgets/:code/close", wrap(mvc.Governance.CloseBudget))
+	gov.POST("/budgets/:code/reopen", wrap(mvc.Governance.ReopenBudget))
 
 	gov.GET("/contracts/:id/closeout", wrap(mvc.Governance.GetCloseout))
 	gov.PUT("/contracts/:id/closeout", wrap(mvc.Governance.UpsertCloseout))
@@ -254,6 +256,10 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.GET("/challenges/:id", wrap(mvc.Governance.GetChallenge))
 	gov.PATCH("/challenges/:id", wrap(mvc.Governance.UpdateChallenge))
 	gov.DELETE("/challenges/:id", wrap(mvc.Governance.DeleteChallenge))
+
+	// Failures the contracts desk hit, shown on its Audit log instead of as pop-ups.
+	gov.GET("/client-errors", wrap(mvc.Governance.ListClientErrors))
+	gov.POST("/client-errors", wrap(mvc.Governance.RecordClientError))
 
 	gov.GET("/action-items", wrap(mvc.Governance.ListActionItems))
 	gov.POST("/action-items", wrap(mvc.Governance.CreateActionItem))
