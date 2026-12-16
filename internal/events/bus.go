@@ -29,6 +29,12 @@ const (
 	TypeAssistanceRequested   = "contracts.assistance.requested"
 	TypeMilestoneDueSoon      = "contracts.milestone.due_soon"
 	TypeAlertRaised           = "contracts.alert.raised"
+
+	// TypeGovContractSynced carries a governance contract whole, after every
+	// change, for services that keep a copy (procurement). TypeGovContractRemoved
+	// follows a delete.
+	TypeGovContractSynced  = "contracts.governance_contract.synced"
+	TypeGovContractRemoved = "contracts.governance_contract.removed"
 )
 
 type Bus struct {

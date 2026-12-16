@@ -203,6 +203,7 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 	}
 	g.publishStatus(r, *created, "", created.Status)
 	g.publishPMProjectLink(r, *created, events.TypeContractCreated, "")
+	g.syncContract(r.Context(), created.ID)
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
 	}
@@ -340,6 +341,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	// upserts the contract onto its project, and detaches it from the project
 	// it left when the link moved or was removed.
 	g.publishPMProjectLink(r, *updated, events.TypeContractUpdated, prevProject)
+	g.syncContract(r.Context(), updated.ID)
 	if statusChanged {
 		g.postContractSystem(updated.ID,
 			"Status changed: "+string(prevStatus)+" → "+string(updated.Status)+" (by "+g.actor(r)+")")
@@ -360,6 +362,7 @@ func (g *GovernanceController) DeleteContract(w http.ResponseWriter, r *http.Req
 	}
 	if existing != nil {
 		g.publishPMProjectLink(r, *existing, events.TypeContractDeleted, "")
+		g.syncContractRemoved(r.Context(), *existing)
 	}
 	views.NoContent(w)
 }

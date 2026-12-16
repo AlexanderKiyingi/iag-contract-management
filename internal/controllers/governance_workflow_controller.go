@@ -436,6 +436,8 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 			}
 			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", data, updated.ID)
 		}
+		// Value or end date moved: copies of the contract follow.
+		g.syncContract(r.Context(), updated.ContractID)
 		msg := "Variation " + strings.TrimSpace(updated.Number) + " approved"
 		if newEnd != "" {
 			msg += "; end date moved to " + newEnd
