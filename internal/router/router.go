@@ -130,6 +130,7 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov := g.Group("/governance")
 	gov.GET("/contracts", wrap(mvc.Governance.ListContracts))
 	gov.POST("/contracts", wrap(mvc.Governance.CreateContract))
+	gov.POST("/contracts/republish", wrap(mvc.Governance.RepublishContracts))
 	gov.GET("/contracts/:id", wrap(mvc.Governance.GetContract))
 	gov.PATCH("/contracts/:id", wrap(mvc.Governance.PatchContract))
 	gov.PUT("/contracts/:id", wrap(mvc.Governance.PatchContract))

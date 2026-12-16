@@ -180,6 +180,7 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 		return
 	}
 	wasActive := contractorActive(existing.Status)
+	prevParty := existing.PartyID
 	p.ApplyTo(existing)
 	if p.PartyID != nil {
 		partyID, ok := validPartyID(w, *p.PartyID)
@@ -194,6 +195,11 @@ func (g *GovernanceController) PatchContractor(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		views.WriteError(w, err)
 		return
+	}
+	if updated.PartyID != prevParty {
+		// The supplier behind this contractor changed: copies of its
+		// contracts must follow to the new supplier.
+		g.syncContractorContracts(r.Context(), updated.ID)
 	}
 	switch nowActive := contractorActive(updated.Status); {
 	case wasActive && !nowActive:

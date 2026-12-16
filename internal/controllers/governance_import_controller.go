@@ -53,6 +53,12 @@ func (g *GovernanceController) ImportMonthlyReport(w http.ResponseWriter, r *htt
 			"period": period, "contractors": res.Contractors, "contracts": res.Contracts,
 			"reports": res.Reports, "valuations": res.Valuations,
 		}, period)
+		// An import creates and updates contracts in bulk; send them all.
+		if list, lerr := g.gov.ListContracts(r.Context()); lerr == nil {
+			for _, c := range list {
+				g.syncContract(r.Context(), c.ID)
+			}
+		}
 	}
 	views.JSON(w, http.StatusOK, map[string]any{"period": period, "imported": res})
 }
