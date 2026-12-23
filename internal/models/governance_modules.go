@@ -55,8 +55,10 @@ type GovRequisition struct {
 	ProcurementDecidedBy     string     `json:"procurementDecidedBy,omitempty"`
 	ProcurementDecidedAt     *time.Time `json:"procurementDecidedAt,omitempty"`
 	ProcurementNote          string     `json:"procurementNote,omitempty"`
-	CreatedAt                time.Time  `json:"createdAt"`
-	UpdatedAt                time.Time  `json:"updatedAt"`
+	// ChainKey is the chain version the requisition was raised on; see GovPayment.
+	ChainKey  string    `json:"chainKey,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // Procurement statuses on a governance requisition.
@@ -69,12 +71,14 @@ const (
 // NewRequisition opens a requisition with the raiser recorded as the first
 // (Project Manager) approval.
 func NewRequisition(id, no, title string, est int64, raisedBy GovActor, date string) GovRequisition {
-	chain, _ := GovernanceChain(ChainGovRequisition)
+	m := currentGovMatrix.Load()
+	chain := copyChain(m.chains[ChainGovRequisition])
 	app := approvalSlots(chain)
 	app[0] = VariationApproval{Step: chain.Desks[0].Desk, By: raisedBy.StoredName(), ByID: raisedBy.ID, Date: date}
 	return GovRequisition{
 		ID: id, No: no, Title: title, Estimate: est,
 		Status: "Pending Approval", Stage: 1, Approvals: app, Docs: []GovDoc{},
+		ChainKey: m.pins[ChainGovRequisition],
 	}
 }
 
@@ -83,7 +87,7 @@ func (rq *GovRequisition) Advance(a GovActor, date string) (approved bool, err e
 	if rq.Status != "Pending Approval" {
 		return false, ErrWorkflowComplete
 	}
-	approved, err = advanceApprovals(ChainGovRequisition, &rq.Stage, &rq.Approvals, a, date)
+	approved, err = advanceApprovals(ChainGovRequisition, rq.ChainKey, &rq.Stage, &rq.Approvals, a, date)
 	if err != nil {
 		return false, err
 	}
@@ -99,7 +103,7 @@ func (rq *GovRequisition) Reject(a GovActor, date, reason string) error {
 	if rq.Status != "Pending Approval" {
 		return ErrWorkflowComplete
 	}
-	if err := rejectApprovals(ChainGovRequisition, rq.Stage, rq.Approvals, a, date, reason); err != nil {
+	if err := rejectApprovals(ChainGovRequisition, rq.ChainKey, rq.Stage, rq.Approvals, a, date, reason); err != nil {
 		return err
 	}
 	rq.Status = "Rejected"

@@ -67,6 +67,8 @@ func writeStageErr(w http.ResponseWriter, err error, completeMsg string) bool {
 		views.Error(w, http.StatusForbidden, sf.Error())
 	case errors.Is(err, models.ErrSelfSuccession), errors.Is(err, models.ErrSelfApproval):
 		views.Error(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, models.ErrChainVersionUnavailable):
+		views.Error(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, models.ErrReasonRequired):
 		views.Error(w, http.StatusBadRequest, err.Error())
 	default:
@@ -118,6 +120,7 @@ func (g *GovernanceController) CreatePayment(w http.ResponseWriter, r *http.Requ
 	if retention > 100 {
 		retention = 100
 	}
+	g.gov.RefreshChains(r.Context())
 	p := models.NewPayment(models.NewGovID("GPAY"), ms.ID, contract.ID, amount, retention)
 	p.Currency = contract.EffectiveCurrency(ms.Currency)
 	created, err := g.gov.CreatePayment(r.Context(), p)
@@ -365,6 +368,7 @@ func (g *GovernanceController) CreateVariation(w http.ResponseWriter, r *http.Re
 		views.Error(w, http.StatusBadRequest, "currency must be a three-letter code and exchangeRate zero or more")
 		return
 	}
+	g.gov.RefreshChains(r.Context())
 	v := models.NewVariation(models.NewGovID("GVAR"), c.ID, strings.TrimSpace(in.Number), strings.TrimSpace(in.Title),
 		in.Amount, in.ExtensionDays, in.Description, in.Reason, in.Impact, g.raiser(r), nowStamp())
 	v.Currency, v.ExchangeRate = variationRate(*c, cur, in.ExchangeRate)

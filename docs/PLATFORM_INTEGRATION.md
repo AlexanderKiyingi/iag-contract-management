@@ -191,6 +191,18 @@ Admin API (all `contracts.manage_approval_chains`; admins bypass):
 | PUT | `/v1/governance/approval-chains/:chain` | Replace the chain: `{label?, noSuccessiveApprover?, terminalLabel?, desks:[{desk, label?, rolePatterns?, requiredPerm, minValue?, allowRequester}]}` |
 | POST | `/v1/governance/approval-chains/reload` | Re-read the stored matrix into this instance |
 
+**`APPROVAL_CHAINS_FROM_DB=true`** (default off) moves these chains onto the platform chain store (`approval_chains`, service `contract-management`). The first start seeds each chain as version 1 from the matrix above, so nothing changes until someone edits a chain. Then, at the same URLs and again under `/v1/approval-chains` and `/v1/admin/approval-chains`:
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `…/approval-chains`, `…/approval-chains/:chain[?version=N]` | Signed-in users: `{service, items}` of active versions |
+| GET | `…/admin/approval-chains`, `…/admin/approval-chains/:chain/history` | `contracts.manage_approval_chains` |
+| PUT | `…/admin/approval-chains/:chain` | Saves a draft (version N+1). Refused if it drops the Payment Authorization desk, has a value band, a skippable desk, an unknown permission, too few desks or another terminal label |
+| POST | `…/admin/approval-chains/:chain/confirm` | All three chains move money: a different person holding `finance.confirm_money_approval_chains` must confirm |
+| DELETE | `…/admin/approval-chains/:chain/draft`, POST `…/admin/approval-chains/reload` | Discard / re-read |
+
+`PUT`-replaces and `POST …/approval-chains/reload` of the stored-matrix API are not mounted while the switch is on. Payments, variations and requisitions carry `chainKey` (`gov.payment@2`): the version they were raised on, which they keep walking after the chain changes. Records already in flight at the first start are pinned to version 1 when their stage list matches it.
+
 PUT validates by compiling the chain into an engine registry before writing
 (400 on: unknown chain, blank/duplicate desk, empty or uncatalogued
 `requiredPerm`, bad regex, `minValue ≠ 0`, changed terminal label, too few

@@ -18,18 +18,19 @@ import (
 func (s *GovStore) CreatePayment(ctx context.Context, p models.GovPayment) (*models.GovPayment, error) {
 	hist, _ := jsonb(p.History)
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO gov_payments (id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+		INSERT INTO gov_payments (id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, chain_key)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11)
 		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
-		p.ID, p.MilestoneID, p.ContractID, p.Amount, p.Retention, p.Payable, p.Stage, p.Status, hist, p.Currency)
-	return scanPayment(row)
+		p.ID, p.MilestoneID, p.ContractID, p.Amount, p.Retention, p.Payable, p.Stage, p.Status, hist, p.Currency, p.ChainKey)
+	return s.scanPaymentPinned(ctx, row)
 }
 
 func (s *GovStore) GetPayment(ctx context.Context, id string) (*models.GovPayment, error) {
+	s.RefreshChains(ctx)
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at
 		FROM gov_payments WHERE id = $1`, id)
-	p, err := scanPayment(row)
+	p, err := s.scanPaymentPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -40,7 +41,7 @@ func (s *GovStore) GetPaymentByMilestone(ctx context.Context, milestoneID string
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at
 		FROM gov_payments WHERE milestone_id = $1`, milestoneID)
-	p, err := scanPayment(row)
+	p, err := s.scanPaymentPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -54,7 +55,7 @@ func (s *GovStore) UpdatePayment(ctx context.Context, p models.GovPayment) (*mod
 		WHERE id=$1
 		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Stage, p.Status, hist)
-	pp, err := scanPayment(row)
+	pp, err := s.scanPaymentPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -72,7 +73,7 @@ func (s *GovStore) UpdatePaymentAmounts(ctx context.Context, p models.GovPayment
 		WHERE id=$1
 		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Amount, p.Retention, p.Payable)
-	pp, err := scanPayment(row)
+	pp, err := s.scanPaymentPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -112,7 +113,7 @@ func (s *GovStore) ListPayments(ctx context.Context, contractID, status string) 
 		}
 		out = append(out, *p)
 	}
-	return out, rows.Err()
+	return s.pinPayments(ctx, out, rows.Err())
 }
 
 func scanPayment(row pgx.Row) (*models.GovPayment, error) {
@@ -133,18 +134,19 @@ func (s *GovStore) CreateVariation(ctx context.Context, v models.GovVariation) (
 	app, _ := jsonb(v.Approvals)
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO gov_variations
-			(id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
+			(id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate, chain_key)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
 		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
-		v.ID, v.ContractID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Status, v.Stage, app, v.Currency, v.ExchangeRate)
-	return scanVariation(row)
+		v.ID, v.ContractID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Status, v.Stage, app, v.Currency, v.ExchangeRate, v.ChainKey)
+	return s.scanVariationPinned(ctx, row)
 }
 
 func (s *GovStore) GetVariation(ctx context.Context, id string) (*models.GovVariation, error) {
+	s.RefreshChains(ctx)
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at
 		FROM gov_variations WHERE id = $1`, id)
-	v, err := scanVariation(row)
+	v, err := s.scanVariationPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -167,7 +169,7 @@ func (s *GovStore) ListVariations(ctx context.Context, contractID string) ([]mod
 		}
 		out = append(out, *v)
 	}
-	return out, rows.Err()
+	return s.pinVariations(ctx, out, rows.Err())
 }
 
 // ListAllVariations returns variations across all contracts, newest first, with
@@ -203,7 +205,7 @@ func (s *GovStore) ListAllVariations(ctx context.Context, contractID, status str
 		}
 		out = append(out, *v)
 	}
-	return out, rows.Err()
+	return s.pinVariations(ctx, out, rows.Err())
 }
 
 func (s *GovStore) UpdateVariation(ctx context.Context, v models.GovVariation) (*models.GovVariation, error) {
@@ -213,7 +215,7 @@ func (s *GovStore) UpdateVariation(ctx context.Context, v models.GovVariation) (
 		WHERE id=$1
 		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
 		v.ID, v.Status, v.Stage, app)
-	vv, err := scanVariation(row)
+	vv, err := s.scanVariationPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -233,7 +235,7 @@ func (s *GovStore) UpdateVariationDetails(ctx context.Context, v models.GovVaria
 		WHERE id=$1
 		RETURNING id, contract_id, number, title, amount, extension_days, description, reason, impact, status, stage, approvals, currency, exchange_rate::float8, created_at, updated_at`,
 		v.ID, v.Number, v.Title, v.Amount, v.ExtensionDays, v.Description, v.Reason, v.Impact, v.Currency, v.ExchangeRate)
-	vv, err := scanVariation(row)
+	vv, err := s.scanVariationPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -325,7 +327,7 @@ func (s *GovStore) UpdatePaymentTx(ctx context.Context, p models.GovPayment) (*m
 		WHERE id=$1
 		RETURNING id, milestone_id, contract_id, amount, retention, payable, stage, status, history, currency, created_at, updated_at`,
 		p.ID, p.Stage, p.Status, hist)
-	pp, err := scanPayment(row)
+	pp, err := s.scanPaymentPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}

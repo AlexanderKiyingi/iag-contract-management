@@ -84,6 +84,10 @@ type GovApprovalDesk struct {
 	MinValue int64 `json:"minValue"`
 	// AllowRequester lets the raiser of a variation/requisition sign this stage.
 	AllowRequester bool `json:"allowRequester"`
+	// Groups are exact group names that hold the desk. Only chains stored with
+	// APPROVAL_CHAINS_FROM_DB on carry them; a desk with groups and no role
+	// patterns is held by those groups alone.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // GovApprovalChain is one governance chain: its desks in order plus the
@@ -197,7 +201,7 @@ func NormalizeGovChain(c GovApprovalChain) GovApprovalChain {
 				pats = append(pats, p)
 			}
 		}
-		if len(pats) == 0 {
+		if len(pats) == 0 && len(d.Groups) == 0 {
 			pats = []string{AnyRolePattern}
 		}
 		d.RolePatterns = pats
@@ -270,6 +274,7 @@ func toEngineChain(c GovApprovalChain) approvalchain.Chain {
 			MinAmount:      float64(d.MinValue),
 			RequiredPerm:   d.RequiredPerm,
 			AllowRequester: d.AllowRequester,
+			Groups:         append([]string(nil), d.Groups...),
 		})
 	}
 	return approvalchain.Chain{
@@ -287,6 +292,9 @@ func toEngineChain(c GovApprovalChain) approvalchain.Chain {
 type govMatrix struct {
 	chains map[string]GovApprovalChain
 	engine *approvalchain.Engine
+	// pins maps a chain key to the pinned key ("gov.payment@3") a new record
+	// should store. Empty unless the chains come from the chain store.
+	pins map[string]string
 }
 
 var currentGovMatrix atomic.Pointer[govMatrix]
@@ -368,6 +376,7 @@ func copyChain(c GovApprovalChain) GovApprovalChain {
 	desks := make([]GovApprovalDesk, len(c.Desks))
 	for i, d := range c.Desks {
 		d.RolePatterns = append([]string(nil), d.RolePatterns...)
+		d.Groups = append([]string(nil), d.Groups...)
 		desks[i] = d
 	}
 	c.Desks = desks
@@ -650,6 +659,7 @@ var ErrReasonRequired = errors.New("a reason is required")
 
 // translateGovErr maps engine errors onto this package's errors.
 func translateGovErr(chainKey string, desk GovApprovalDesk, err error) error {
+	chainKey = BaseChainKey(chainKey)
 	switch {
 	case err == nil:
 		return nil

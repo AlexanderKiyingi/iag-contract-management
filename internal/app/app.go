@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/chat"
@@ -49,6 +50,19 @@ func loadApprovalChains(gs *persistence.GovStore) {
 	slog.Info("governance approval matrix loaded", "chains", len(models.GovernanceChains()))
 }
 
+// useStoredApprovalChains moves the governance chains onto the platform chain
+// store. A chain store that cannot start would leave approvals on a matrix
+// nobody is editing any more, so the service refuses to start instead.
+func useStoredApprovalChains(gs *persistence.GovStore) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := gs.UseChainStore(ctx); err != nil {
+		slog.Error("approval chains: cannot start the stored chains (APPROVAL_CHAINS_FROM_DB)", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("approval chains: stored chains on (APPROVAL_CHAINS_FROM_DB)")
+}
+
 // NewMVC wires the dependency graph from a pre-opened Postgres pool. The
 // caller owns the pool's lifecycle.
 func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
@@ -56,6 +70,9 @@ func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
 	health := controllers.NewHealthController(pg)
 	govStore := persistence.NewGovStore(pg.Pool)
 	loadApprovalChains(govStore)
+	if cfg.ApprovalChainsFromDB {
+		useStoredApprovalChains(govStore)
+	}
 	return &MVC{
 		Config:    cfg,
 		Model:     store,
