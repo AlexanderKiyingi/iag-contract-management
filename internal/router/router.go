@@ -345,6 +345,7 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	g.GET("/admin/audit-logs", wrap(mvc.Admin.ListAPIAuditLogs))
 	g.GET("/admin/monitoring/summary", wrap(mvc.Admin.MonitoringSummary))
 	g.GET("/admin/monitoring/activity", wrap(mvc.Admin.MonitoringActivity))
+	g.GET("/admin/settings", wrap(mvc.Admin.SettingsHandler(mvc.Config)))
 
 	// Help
 	g.GET("/assistance", wrap(mvc.FeRes.ListAssistance))
