@@ -204,6 +204,7 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 
 	gov.GET("/contracts/:id/closeout", wrap(mvc.Governance.GetCloseout))
 	gov.PUT("/contracts/:id/closeout", wrap(mvc.Governance.UpsertCloseout))
+	gov.POST("/contracts/:id/retention/release", wrap(mvc.Governance.ReleaseRetention))
 
 	// Zone-works milestone governance profiles + per-contract execution trackers.
 	gov.GET("/milestone-profiles/:id", wrap(mvc.Governance.GetMilestoneProfile))

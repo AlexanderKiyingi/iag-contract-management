@@ -258,7 +258,11 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID,
 				"amount": updated.Amount, "payable": updated.Payable, "retention": updated.Retention,
-				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				// retention as an explicit trio so finance need not infer it:
+				// retentionAmount + netAmount == amount, always.
+				"retentionPercent": updated.Retention, "retentionAmount": updated.RetentionAmount(),
+				"netAmount": updated.Payable,
+				"currency":  currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
 				"department": department, "pmProjectId": pmProjectID,
 				"partyId": partyID,
 			}, updated.ID); perr != nil {
@@ -269,7 +273,9 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 			if perr := g.events.PublishCommercialTx(ctx, "contracts.payment.paid", map[string]any{
 				"paymentId": updated.ID, "contractId": updated.ContractID, "contractNumber": number,
 				"contractor": contractor, "milestoneId": updated.MilestoneID, "payable": updated.Payable,
-				"currency": currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
+				"retentionPercent": updated.Retention, "retentionAmount": updated.RetentionAmount(),
+				"netAmount": updated.Payable,
+				"currency":  currency, "contractCurrency": mainCurrency, // "" when the contract could not be read
 				"department": department, "pmProjectId": pmProjectID,
 				"partyId": partyID,
 			}, updated.ID); perr != nil {

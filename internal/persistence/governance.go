@@ -46,6 +46,8 @@ func (s *GovStore) NextRequisitionNo(ctx context.Context) (string, error) {
 }
 
 // ErrGovNotFound is returned when a governance contract/milestone is absent.
+var errNoTx = errors.New("retention release needs a transaction")
+
 var ErrGovNotFound = errors.New("not found")
 
 // ErrGovInUse is returned when a delete is refused because other rows still
