@@ -283,3 +283,7 @@ func warnNoNotifyRecipient() {
 		slog.Warn("contracts alert dropped: no recipient and NOTIFY_DEFAULT_RECIPIENT is unset; contracts.alert.raised events will not be emitted")
 	})
 }
+
+// NotifyChannel is the channel alerts go out on (NOTIFY_CHANNEL, default
+// email), for the admin settings report.
+func NotifyChannel() string { return defaultNotifyChannel() }
