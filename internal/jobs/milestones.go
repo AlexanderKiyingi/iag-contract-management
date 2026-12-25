@@ -53,3 +53,7 @@ func milestoneReminderDays() int {
 	}
 	return n
 }
+
+// MilestoneReminderDays is how many days ahead of its due date a milestone is
+// reminded (MILESTONE_REMINDER_DAYS, default 7), for the admin settings report.
+func MilestoneReminderDays() int { return milestoneReminderDays() }

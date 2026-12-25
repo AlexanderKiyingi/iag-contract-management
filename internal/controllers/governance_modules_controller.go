@@ -854,3 +854,7 @@ func applyCloseout(c *models.GovCloseout, in models.CloseoutInput) {
 func requireProcurementApproval() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL")), "false")
 }
+
+// RequireProcurementApproval reports CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL as
+// the code reads it, for the admin settings report.
+func RequireProcurementApproval() bool { return requireProcurementApproval() }

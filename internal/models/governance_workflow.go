@@ -308,3 +308,60 @@ type WorkflowActionInput struct {
 	// Reason is required on a reject and ignored on an advance.
 	Reason string `json:"reason"`
 }
+
+// RetentionAmount is the part of the payment withheld: the amount less the net
+// payable. Derived from the stored payable (which truncates), so the three
+// figures always add up exactly: retentionAmount + netAmount == amount.
+func (p GovPayment) RetentionAmount() int64 { return p.Amount - p.Payable }
+
+// Authorized reports whether the payment has been through the authorization
+// desk. Retention counts as held from that point, which is when finance books
+// the payable.
+func (p GovPayment) Authorized() bool {
+	for _, h := range p.History {
+		if h.Step == PaymentAuthorizationDesk && h.By != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// GovRetentionRelease is retention let go to the contractor.
+type GovRetentionRelease struct {
+	ID         string    `json:"id"`
+	ContractID string    `json:"contractId"`
+	Amount     int64     `json:"amount"`
+	Currency   string    `json:"currency"`
+	Reason     string    `json:"reason"`
+	ReleasedBy string    `json:"releasedBy"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// RetentionHeld is the retention still held on the contract in one currency:
+// retention withheld on authorized payments less what has been released.
+// Never negative.
+func RetentionHeld(c GovContract, payments []GovPayment, releases []GovRetentionRelease, currency string) int64 {
+	cur := c.EffectiveCurrency(currency)
+	var held int64
+	for _, p := range payments {
+		if p.ContractID == c.ID && p.Authorized() && c.EffectiveCurrency(p.Currency) == cur {
+			held += p.RetentionAmount()
+		}
+	}
+	for _, r := range releases {
+		if c.EffectiveCurrency(r.Currency) == cur {
+			held -= r.Amount
+		}
+	}
+	if held < 0 {
+		return 0
+	}
+	return held
+}
+
+// RetentionReleaseInput is the body of POST /contracts/:id/retention/release.
+type RetentionReleaseInput struct {
+	Amount   *int64 `json:"amount"`
+	Currency string `json:"currency"`
+	Reason   string `json:"reason"`
+}
