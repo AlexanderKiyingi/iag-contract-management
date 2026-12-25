@@ -71,6 +71,8 @@ func refusedByReference(err error) error {
 // shape round-trips without a table per sub-collection.
 type GovStore struct {
 	pool *pgxpool.Pool
+	// chains is the platform chain store, when APPROVAL_CHAINS_FROM_DB is on.
+	chains govChainStore
 }
 
 func NewGovStore(pool *pgxpool.Pool) *GovStore { return &GovStore{pool: pool} }

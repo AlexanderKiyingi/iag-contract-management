@@ -62,6 +62,12 @@ type Config struct {
 	// Elsewhere it defaults to true; set SEED_ON_STARTUP=true|false to override.
 	SeedOnStartup bool
 
+	// ApprovalChainsFromDB moves the payment, variation and requisition
+	// approval chains onto the platform chain store: versions, a change log,
+	// draft then confirm (a second person for money), desks held by group, and
+	// the shared admin API. Off by default. APPROVAL_CHAINS_FROM_DB.
+	ApprovalChainsFromDB bool
+
 	// S3 is the S3-compatible object store (AWS S3 / Cloudflare R2 / MinIO)
 	// used for governance document uploads. Disabled when not fully configured.
 	S3 S3Config
@@ -149,13 +155,14 @@ func Load() Config {
 		AuthTokenURL:        envStr("AUTH_TOKEN_URL", strings.TrimRight(issuer, "/")+"/oauth/token"),
 		ChatAPIURL:          strings.TrimRight(strings.TrimSpace(envStr("CHAT_API_URL", "")), "/"),
 
-		AllowedOrigins:  allowed,
-		RateLimitPerMin: envInt("RATE_LIMIT_PER_MINUTE", 120),
-		RedisURL:        strings.TrimSpace(envStr("REDIS_URL", "")),
-		MaxBodyBytes:    int64(envInt("MAX_BODY_BYTES", 8*1024*1024)),
-		TrustedProxies:  proxies,
-		RequestTimeout:  time.Duration(envInt("REQUEST_TIMEOUT_SECONDS", 30)) * time.Second,
-		SeedOnStartup:   seedOnStartup,
+		AllowedOrigins:       allowed,
+		RateLimitPerMin:      envInt("RATE_LIMIT_PER_MINUTE", 120),
+		RedisURL:             strings.TrimSpace(envStr("REDIS_URL", "")),
+		MaxBodyBytes:         int64(envInt("MAX_BODY_BYTES", 8*1024*1024)),
+		TrustedProxies:       proxies,
+		RequestTimeout:       time.Duration(envInt("REQUEST_TIMEOUT_SECONDS", 30)) * time.Second,
+		SeedOnStartup:        seedOnStartup,
+		ApprovalChainsFromDB: strings.EqualFold(strings.TrimSpace(os.Getenv("APPROVAL_CHAINS_FROM_DB")), "true"),
 		S3: S3Config{
 			Endpoint:  envStr("S3_ENDPOINT", ""),
 			Region:    envStr("S3_REGION", "auto"),

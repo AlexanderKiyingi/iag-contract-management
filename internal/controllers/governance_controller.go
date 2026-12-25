@@ -13,6 +13,7 @@ import (
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
 	"github.com/alvor-technologies/iag-contract-management/internal/persistence"
 	"github.com/alvor-technologies/iag-contract-management/internal/views"
+	"github.com/alvor-technologies/iag-platform-go/approvalchain/chainstore"
 	"github.com/alvor-technologies/iag-platform-go/objstore"
 )
 
@@ -25,6 +26,10 @@ type GovernanceController struct {
 	docs   *objstore.Presigner // nil when object storage is unconfigured
 	chat   *chat.Service       // nil when chat is unconfigured
 }
+
+// ChainStore is the platform chain store when APPROVAL_CHAINS_FROM_DB is on,
+// else nil. The router mounts the shared admin API only when it is set.
+func (g *GovernanceController) ChainStore() *chainstore.Store { return g.gov.ChainStore() }
 
 func NewGovernanceController(model *models.Store, gov *persistence.GovStore, bus *events.Bus, docs *objstore.Presigner, chatSvc *chat.Service) *GovernanceController {
 	return &GovernanceController{model: model, gov: gov, events: bus, docs: docs, chat: chatSvc}

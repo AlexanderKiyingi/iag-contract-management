@@ -43,19 +43,24 @@ type GovPayment struct {
 	Stage     int           `json:"stage"`
 	Status    string        `json:"status"`
 	History   []PaymentStep `json:"history"`
-	CreatedAt time.Time     `json:"createdAt"`
-	UpdatedAt time.Time     `json:"updatedAt"`
+	// ChainKey is the chain version the payment was raised on ("gov.payment@2").
+	// Empty unless approval chains are stored (APPROVAL_CHAINS_FROM_DB).
+	ChainKey  string    `json:"chainKey,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // NewPayment builds a payment at its chain's first stage with the payable
 // computed and an empty per-stage history.
 func NewPayment(id, milestoneID, contractID string, amount int64, retention int) GovPayment {
-	chain, _ := GovernanceChain(ChainGovPayment)
+	m := currentGovMatrix.Load()
+	chain := copyChain(m.chains[ChainGovPayment])
 	return GovPayment{
 		ID: id, MilestoneID: milestoneID, ContractID: contractID,
 		Amount: amount, Retention: retention,
 		Payable: amount * int64(100-retention) / 100,
 		Stage:   0, Status: chain.Desks[0].Desk, History: paymentHistory(chain),
+		ChainKey: m.pins[ChainGovPayment],
 	}
 }
 
@@ -94,7 +99,11 @@ func (p *GovPayment) RecomputePayable() {
 // governance_chains.go.
 func (p *GovPayment) Advance(a GovActor, date string) (completed int, authorized, paid bool, err error) {
 	m := currentGovMatrix.Load()
-	chain := m.chains[ChainGovPayment]
+	key, err := resolveChainKey(m, ChainGovPayment, p.ChainKey)
+	if err != nil {
+		return -1, false, false, err
+	}
+	chain := m.chains[key]
 	n := len(chain.Desks)
 	if p.Stage >= n {
 		return -1, false, false, ErrWorkflowComplete
@@ -102,7 +111,7 @@ func (p *GovPayment) Advance(a GovActor, date string) (completed int, authorized
 	if len(p.History) < n {
 		p.History = paymentHistory(chain)
 	}
-	desk, completed, _, err := govAdvance(m, ChainGovPayment, p.Stage, paymentSteps(p.History), nil, a)
+	desk, completed, _, err := govAdvance(m, key, p.Stage, paymentSteps(p.History), nil, a)
 	if err != nil {
 		return -1, false, false, err
 	}
@@ -148,8 +157,10 @@ type GovVariation struct {
 	Status        string              `json:"status"`
 	Stage         int                 `json:"stage"`
 	Approvals     []VariationApproval `json:"approvals"`
-	CreatedAt     time.Time           `json:"createdAt"`
-	UpdatedAt     time.Time           `json:"updatedAt"`
+	// ChainKey is the chain version the variation was raised on; see GovPayment.
+	ChainKey  string    `json:"chainKey,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // GovVariationPatch corrects a variation's own description. Status, stage and
@@ -171,13 +182,15 @@ type GovVariationPatch struct {
 // NewVariation builds a Pending variation, auto-recording the first stage
 // (Project Manager) as approved by the raiser.
 func NewVariation(id, contractID, number, title string, amount int64, days int, description, reason, impact string, raisedBy GovActor, date string) GovVariation {
-	chain, _ := GovernanceChain(ChainGovVariation)
+	m := currentGovMatrix.Load()
+	chain := copyChain(m.chains[ChainGovVariation])
 	app := approvalSlots(chain)
 	app[0] = VariationApproval{Step: chain.Desks[0].Desk, By: raisedBy.StoredName(), ByID: raisedBy.ID, Date: date}
 	return GovVariation{
 		ID: id, ContractID: contractID, Number: number, Title: title, Amount: amount,
 		ExtensionDays: days, Description: description, Reason: reason, Impact: impact,
 		Status: "Pending", Stage: 1, Approvals: app,
+		ChainKey: m.pins[ChainGovVariation],
 	}
 }
 
@@ -191,8 +204,12 @@ func raiserRecord(app []VariationApproval) *stepRecord {
 
 // advanceApprovals is the shared advance of the two approval-list workflows
 // (variations and requisitions).
-func advanceApprovals(chainKey string, stage *int, approvals *[]VariationApproval, a GovActor, date string) (approved bool, err error) {
+func advanceApprovals(chainKey, recordedKey string, stage *int, approvals *[]VariationApproval, a GovActor, date string) (approved bool, err error) {
 	m := currentGovMatrix.Load()
+	chainKey, err = resolveChainKey(m, chainKey, recordedKey)
+	if err != nil {
+		return false, err
+	}
 	chain := m.chains[chainKey]
 	n := len(chain.Desks)
 	if *stage >= n {
@@ -212,8 +229,12 @@ func advanceApprovals(chainKey string, stage *int, approvals *[]VariationApprova
 
 // rejectApprovals records a refusal on the stage the workflow has reached,
 // after checking the actor holds that stage.
-func rejectApprovals(chainKey string, stage int, approvals []VariationApproval, a GovActor, date, reason string) error {
+func rejectApprovals(chainKey, recordedKey string, stage int, approvals []VariationApproval, a GovActor, date, reason string) error {
 	m := currentGovMatrix.Load()
+	chainKey, err := resolveChainKey(m, chainKey, recordedKey)
+	if err != nil {
+		return err
+	}
 	if err := govAuthorizeReject(m, chainKey, stage, variationSteps(approvals), a, reason); err != nil {
 		return err
 	}
@@ -237,7 +258,7 @@ func (v *GovVariation) Advance(a GovActor, date string) (approved bool, err erro
 	if v.Status != "Pending" {
 		return false, ErrWorkflowComplete
 	}
-	approved, err = advanceApprovals(ChainGovVariation, &v.Stage, &v.Approvals, a, date)
+	approved, err = advanceApprovals(ChainGovVariation, v.ChainKey, &v.Stage, &v.Approvals, a, date)
 	if err != nil {
 		return false, err
 	}
@@ -254,7 +275,7 @@ func (v *GovVariation) Reject(a GovActor, date, reason string) error {
 	if v.Status != "Pending" {
 		return ErrWorkflowComplete
 	}
-	if err := rejectApprovals(ChainGovVariation, v.Stage, v.Approvals, a, date, reason); err != nil {
+	if err := rejectApprovals(ChainGovVariation, v.ChainKey, v.Stage, v.Approvals, a, date, reason); err != nil {
 		return err
 	}
 	v.Status = "Rejected"

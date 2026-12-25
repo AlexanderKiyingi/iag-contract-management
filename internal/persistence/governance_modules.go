@@ -35,12 +35,13 @@ func (s *GovStore) ListRequisitions(ctx context.Context) ([]models.GovRequisitio
 		}
 		out = append(out, *r)
 	}
-	return out, rows.Err()
+	return s.pinRequisitions(ctx, out, rows.Err())
 }
 
 func (s *GovStore) GetRequisition(ctx context.Context, idOrNo string) (*models.GovRequisition, error) {
+	s.RefreshChains(ctx)
 	row := s.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM gov_requisitions WHERE id=$1 OR no=$1`, idOrNo)
-	r, err := scanReq(row)
+	r, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -53,13 +54,13 @@ func (s *GovStore) CreateRequisition(ctx context.Context, r models.GovRequisitio
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO gov_requisitions (id, no, title, department, requester, type, procurement_method,
 			supplier, estimate, budget_code, urgency, status, stage, approvals, justification, docs, linked_contract,
-			pm_project_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18)
+			pm_project_id, chain_key)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18,$19)
 		RETURNING `+reqCols,
 		r.ID, r.No, r.Title, r.Department, r.Requester, r.Type, r.ProcurementMethod, r.Supplier,
 		r.Estimate, r.BudgetCode, r.Urgency, r.Status, r.Stage, app, r.Justification, docs, r.LinkedContract,
-		r.PMProjectID)
-	return scanReq(row)
+		r.PMProjectID, r.ChainKey)
+	return s.scanReqPinned(ctx, row)
 }
 
 func (s *GovStore) UpdateRequisition(ctx context.Context, r models.GovRequisition) (*models.GovRequisition, error) {
@@ -68,7 +69,7 @@ func (s *GovStore) UpdateRequisition(ctx context.Context, r models.GovRequisitio
 		UPDATE gov_requisitions SET status=$2, stage=$3, approvals=$4::jsonb, linked_contract=$5, updated_at=NOW()
 		WHERE id=$1 RETURNING `+reqCols,
 		r.ID, r.Status, r.Stage, app, r.LinkedContract)
-	rr, err := scanReq(row)
+	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -85,7 +86,7 @@ func (s *GovStore) UpdateRequisitionDetails(ctx context.Context, r models.GovReq
 		WHERE id=$1 RETURNING `+reqCols,
 		r.ID, r.No, r.Title, r.Department, r.Requester, r.Type, r.ProcurementMethod, r.Supplier,
 		r.Estimate, r.BudgetCode, r.Urgency, r.Justification, r.PMProjectID)
-	rr, err := scanReq(row)
+	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}
@@ -100,7 +101,7 @@ func (s *GovStore) MarkRequisitionAwaitingProcurement(ctx context.Context, id st
 		UPDATE gov_requisitions SET procurement_status=$2, updated_at=NOW()
 		WHERE id=$1 AND procurement_status IN ('', $2)
 		RETURNING `+reqCols, id, models.ProcurementAwaiting)
-	rr, err := scanReq(row)
+	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.GetRequisition(ctx, id)
 	}
@@ -129,7 +130,7 @@ func (s *GovStore) SetRequisitionProcurementOutcome(ctx context.Context, o Procu
 		WHERE id=$1 OR no=$1
 		RETURNING `+reqCols,
 		o.Ref, o.Status, o.ProcurementRequisitionID, o.ProcurementDocNo, o.DecidedBy, o.DecidedAt, o.Note)
-	rr, err := scanReq(row)
+	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
 	}

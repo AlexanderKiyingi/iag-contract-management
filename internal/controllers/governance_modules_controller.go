@@ -60,6 +60,7 @@ func (g *GovernanceController) CreateRequisition(w http.ResponseWriter, r *http.
 		}
 		no = gen
 	}
+	g.gov.RefreshChains(r.Context())
 	rq := models.NewRequisition(models.NewGovID("GREQ"), no, strings.TrimSpace(in.Title), in.Estimate, g.raiser(r), nowStamp())
 	rq.Department, rq.Requester, rq.Type = in.Department, in.Requester, in.Type
 	rq.ProcurementMethod, rq.Supplier, rq.BudgetCode = in.ProcurementMethod, in.Supplier, in.BudgetCode

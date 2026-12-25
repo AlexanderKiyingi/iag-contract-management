@@ -24,9 +24,16 @@ var ErrGovChainInFlight = errors.New("approval chain has documents in flight")
 // A document sits on a desk by index, so changing the desk sequence under it
 // would move it to a different stage or past the end.
 var inFlightQuery = map[string]string{
-	models.ChainGovPayment:     `SELECT COUNT(*) FROM gov_payments WHERE status <> 'Paid'`,
-	models.ChainGovVariation:   `SELECT COUNT(*) FROM gov_variations WHERE status = 'Pending'`,
-	models.ChainGovRequisition: `SELECT COUNT(*) FROM gov_requisitions WHERE status = 'Pending Approval'`,
+	models.ChainGovPayment:     `SELECT COUNT(*) FROM gov_payments WHERE ` + inFlightWhere[models.ChainGovPayment],
+	models.ChainGovVariation:   `SELECT COUNT(*) FROM gov_variations WHERE ` + inFlightWhere[models.ChainGovVariation],
+	models.ChainGovRequisition: `SELECT COUNT(*) FROM gov_requisitions WHERE ` + inFlightWhere[models.ChainGovRequisition],
+}
+
+// inFlightWhere is what "still being approved" means for each chain's table.
+var inFlightWhere = map[string]string{
+	models.ChainGovPayment:     `status <> 'Paid'`,
+	models.ChainGovVariation:   `status = 'Pending'`,
+	models.ChainGovRequisition: `status = 'Pending Approval'`,
 }
 
 // ListApprovalChains reads the matrix as stored, chains in display order.
