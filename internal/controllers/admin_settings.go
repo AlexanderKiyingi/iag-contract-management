@@ -35,6 +35,15 @@ func SettingsRegistry(c config.Config) *settings.Registry {
 	return settings.New("iag-contract-management",
 		// Approvals
 		settings.Setting{
+			Key: "APPROVAL_CHAINS_FROM_DB", Group: "Approvals", Kind: settings.Bool, Default: "false",
+			Label:       "Use the approval chains set in IAG Admin",
+			Description: "Approvals follow the chains admins edit in IAG Admin (who approves, in what order, above which amounts), each record keeping the chain version it started on. Off: the built-in rules apply. Turn on one service at a time after a rehearsal.",
+			Critical:    true,
+			Current:     func() any { return c.ApprovalChainsFromDB },
+		},
+
+		// Approvals
+		settings.Setting{
 			Key: "CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL", Group: "Approvals", Kind: settings.Bool, Default: "true",
 			Label:       "Wait for Procurement's approval before a requisition becomes a contract",
 			Description: "On: a requisition can only be converted once Procurement has approved it. Off: conversion skips that check.",
