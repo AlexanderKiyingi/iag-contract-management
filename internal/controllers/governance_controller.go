@@ -35,13 +35,6 @@ func NewGovernanceController(model *models.Store, gov *persistence.GovStore, bus
 	return &GovernanceController{model: model, gov: gov, events: bus, docs: docs, chat: chatSvc}
 }
 
-func govActor(c models.GovContract) string {
-	if c.PM != "" {
-		return c.PM
-	}
-	return "system"
-}
-
 // ensureContractThread find-or-creates a contract's chat discussion thread and
 // persists the conversation id back onto the contract. Runs in the background,
 // best-effort, so a chat outage never blocks or fails contract creation.
@@ -198,7 +191,7 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		PlannedCompletion: in.PlannedCompletion,
 		PMProjectID:       strings.TrimSpace(in.PMProjectID),
 		Documents:         in.Documents,
-		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: in.PM, Action: "Contract created in " + string(status) + " status"}},
+		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), Action: "Contract created in " + string(status) + " status"}},
 	}
 	normalizeContractRate(&c)
 	created, err := g.gov.CreateContract(r.Context(), c)
@@ -308,7 +301,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	applyContractPatch(existing, p)
 	if statusChanged {
 		existing.Activity = append(existing.Activity, models.GovActivity{
-			Date: nowStamp(), Actor: govActor(*existing),
+			Date: nowStamp(), Actor: g.actor(r),
 			Action: "Status changed: " + string(prevStatus) + " → " + string(existing.Status),
 		})
 	}

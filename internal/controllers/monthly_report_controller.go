@@ -688,6 +688,9 @@ func (g *GovernanceController) UpdateActionItem(w http.ResponseWriter, r *http.R
 		views.Error(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	if period := strings.TrimSpace(in.Period); period != "" {
+		existing.Period = period
+	}
 	if strings.TrimSpace(in.Priority) != "" {
 		existing.Priority = in.Priority
 	}
