@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -104,29 +103,41 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 	if writeStageErr(w, aerr, "requisition is not pending approval") {
 		return
 	}
-	updated, err := g.gov.UpdateRequisition(r.Context(), *rq, fromStage, fromStatus)
-	if err != nil {
-		views.WriteError(w, err)
-		return
-	}
-	if approved && g.events != nil {
+	// The last approval and its message to procurement are saved together: an
+	// approval whose message was lost would wait on procurement for ever.
+	var updated *models.GovRequisition
+	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
+		var terr error
+		if updated, terr = g.gov.UpdateRequisition(ctx, *rq, fromStage, fromStatus); terr != nil {
+			return terr
+		}
+		if !approved || g.events == nil {
+			return nil
+		}
 		// Procurement consumes this and re-approves the requisition against
 		// the department budget; its decision comes back as
 		// procurement.governance_requisition.* (internal/consumer).
-		g.events.PublishCommercial(r.Context(), "contracts.requisition.approved", map[string]any{
+		if terr = g.events.PublishCommercialTx(ctx, "contracts.requisition.approved", map[string]any{
 			"requisitionId": updated.ID, "no": updated.No, "title": updated.Title,
 			"estimate": updated.Estimate, "supplier": updated.Supplier,
 			"procurementMethod": updated.ProcurementMethod, "budgetCode": updated.BudgetCode,
 			"department": updated.Department, "requester": updated.Requester,
 			"pmProjectId": updated.PMProjectID,
-		}, updated.No)
-		if g.events.Enabled() {
-			if marked, merr := g.gov.MarkRequisitionAwaitingProcurement(r.Context(), updated.ID); merr == nil && marked != nil {
-				updated = marked
-			} else if merr != nil {
-				slog.Warn("mark requisition awaiting procurement", "id", updated.ID, "error", merr)
-			}
+		}, updated.No); terr != nil {
+			return terr
 		}
+		if g.events.Enabled() {
+			marked, merr := g.gov.MarkRequisitionAwaitingProcurement(ctx, updated.ID)
+			if merr != nil {
+				return merr
+			}
+			updated = marked
+		}
+		return nil
+	})
+	if err != nil {
+		views.WriteError(w, err)
+		return
 	}
 	if approved {
 		g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No), updated.ID, "approved", updated.Requester)
@@ -296,14 +307,26 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 	// clicks at once then make one contract, and the second is told so.
 	rq.LinkedContract = &contract.ID
 	rq.Status = "Converted"
+	partyID := g.contractorPartyID(r.Context(), contract.ContractorID)
 	var created *models.GovContract
 	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
 		if _, uerr := g.gov.UpdateRequisition(ctx, *rq, rq.Stage, "Approved"); uerr != nil {
 			return uerr
 		}
 		c, cerr := g.gov.CreateContract(ctx, contract)
+		if cerr != nil {
+			return cerr
+		}
 		created = c
-		return cerr
+		if g.events == nil {
+			return nil
+		}
+		return g.events.PublishCommercialTx(ctx, "contracts.requisition.converted", map[string]any{
+			"requisitionId": rq.ID, "no": rq.No, "contractId": created.ID, "contractNumber": created.Number,
+			"contractor": created.Contractor, "value": created.Value, "currency": contractCurrency(created.Currency),
+			"pmProjectId": created.PMProjectID,
+			"partyId":     partyID,
+		}, rq.No)
 	})
 	if err != nil {
 		views.WriteError(w, err)
@@ -313,14 +336,6 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 	g.syncContract(r.Context(), created.ID)
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
-	}
-	if g.events != nil {
-		g.events.PublishCommercial(r.Context(), "contracts.requisition.converted", map[string]any{
-			"requisitionId": rq.ID, "no": rq.No, "contractId": created.ID, "contractNumber": created.Number,
-			"contractor": created.Contractor, "value": created.Value, "currency": contractCurrency(created.Currency),
-			"pmProjectId": created.PMProjectID,
-			"partyId":     g.contractorPartyID(r.Context(), created.ContractorID),
-		}, rq.No)
 	}
 	views.JSON(w, http.StatusCreated, created)
 }

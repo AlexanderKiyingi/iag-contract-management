@@ -99,13 +99,15 @@ func (s *GovStore) UpdateRequisitionDetails(ctx context.Context, r models.GovReq
 // handed to procurement and has not been decided there yet. It never overwrites
 // a decision that already arrived (events can race the HTTP response).
 func (s *GovStore) MarkRequisitionAwaitingProcurement(ctx context.Context, id string) (*models.GovRequisition, error) {
-	row := s.pool.QueryRow(ctx, `
+	row := s.queryRow(ctx, `
 		UPDATE gov_requisitions SET procurement_status=$2, updated_at=NOW()
 		WHERE id=$1 AND procurement_status IN ('', $2)
 		RETURNING `+reqCols, id, models.ProcurementAwaiting)
 	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return s.GetRequisition(ctx, id)
+		// Already decided. Read it on the same connection: inside InTx the
+		// approval being saved is not visible to any other.
+		return s.scanReqPinned(ctx, s.queryRow(ctx, `SELECT `+reqCols+` FROM gov_requisitions WHERE id=$1`, id))
 	}
 	return rr, err
 }
