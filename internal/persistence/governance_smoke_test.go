@@ -105,7 +105,7 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 		if aerr != nil {
 			t.Fatalf("payment advance %d: %v", i, aerr)
 		}
-		if _, err := gs.UpdatePayment(ctx, *stored); err != nil {
+		if _, err := gs.UpdatePayment(ctx, *stored, stored.Stage-1); err != nil {
 			t.Fatalf("UpdatePayment %d: %v", i, err)
 		}
 		if authorized && authorizedAt == 0 {
@@ -136,7 +136,7 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 		if aerr != nil {
 			t.Fatalf("variation advance %d: %v", i, aerr)
 		}
-		if _, err := gs.UpdateVariation(ctx, *sv); err != nil {
+		if _, err := gs.UpdateVariation(ctx, *sv, sv.Stage-1); err != nil {
 			t.Fatalf("UpdateVariation %d: %v", i, err)
 		}
 		approved = a
@@ -168,7 +168,7 @@ func TestGovernanceSmoke_FullWorkflow(t *testing.T) {
 	if _, err := sr.Advance(testApprover("dept"), "now"); err != nil {
 		t.Fatalf("requisition advance: %v", err)
 	}
-	if _, err := gs.UpdateRequisition(ctx, *sr); err != nil {
+	if _, err := gs.UpdateRequisition(ctx, *sr, sr.Stage-1, "Pending Approval"); err != nil {
 		t.Fatalf("UpdateRequisition: %v", err)
 	}
 

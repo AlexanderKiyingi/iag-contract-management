@@ -45,10 +45,15 @@ func (s *GovStore) NextRequisitionNo(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%s%04d", prefix, maxN+1), nil
 }
 
-// ErrGovNotFound is returned when a governance contract/milestone is absent.
 var errNoTx = errors.New("retention release needs a transaction")
 
+// ErrGovNotFound is returned when a governance contract/milestone is absent.
 var ErrGovNotFound = errors.New("not found")
+
+// ErrGovStale is returned when a signature or edit lands on a record that moved
+// after the caller read it — two people signing one stage at the same moment.
+// Nothing is written; the caller gets a 409.
+var ErrGovStale error = &models.RefusedError{Msg: "this has already moved on: someone else acted on it at the same time. Refresh and look again"}
 
 // ErrGovInUse is returned when a delete is refused because other rows still
 // point at the one being removed — a contractor with contracts or valuations
@@ -114,7 +119,7 @@ func (s *GovStore) ListContracts(ctx context.Context) ([]models.GovContract, err
 
 // GetContract resolves by id or contract number and loads its milestones.
 func (s *GovStore) GetContract(ctx context.Context, idOrNumber string) (*models.GovContract, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+govContractCols+` FROM gov_contracts WHERE id = $1 OR number = $1`, idOrNumber)
+	row := s.queryRow(ctx, `SELECT `+govContractCols+` FROM gov_contracts WHERE id = $1 OR number = $1`, idOrNumber)
 	c, err := scanGovContract(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -137,7 +142,7 @@ func (s *GovStore) CreateContract(ctx context.Context, c models.GovContract) (*m
 	if exec == "" {
 		exec = string(models.ExecNotStarted)
 	}
-	row := s.pool.QueryRow(ctx, `
+	row := s.queryRow(ctx, `
 		INSERT INTO gov_contracts
 			(id, number, name, contractor, contractor_id, contractor_contact, type, start_date, end_date,
 			 location, pm, department, value, retention, status, execution_status, progress, received,
@@ -271,7 +276,7 @@ func (s *GovStore) Counts(ctx context.Context) (GovCounts, error) {
 			(SELECT COUNT(*) FROM gov_requisitions WHERE status = 'Pending Approval'),
 			(SELECT COUNT(*) FROM gov_obligations WHERE status NOT IN ('Met','Waived')),
 			(SELECT COUNT(*) FROM gov_milestones),
-			(SELECT COUNT(*) FROM gov_payments WHERE status <> 'Paid'),
+			(SELECT COUNT(*) FROM gov_payments WHERE `+paymentOpenWhere+`),
 			(SELECT COUNT(*) FROM gov_variations WHERE status = 'Pending')`,
 	).Scan(&c.Contracts, &c.Requisitions, &c.Obligations, &c.Milestones, &c.Payments, &c.Variations)
 	if err != nil {
@@ -285,7 +290,7 @@ func (s *GovStore) Counts(ctx context.Context) (GovCounts, error) {
 // ----- Milestones -----
 
 func (s *GovStore) ListMilestones(ctx context.Context, contractID string) ([]models.GovMilestone, error) {
-	rows, err := s.pool.Query(ctx, `
+	rows, err := s.query(ctx, `
 		SELECT id, contract_id, name, value, target_date, status, scope, deliverables, checklist,
 		       docs, comments, inspection, completion_report, sort_order, currency
 		FROM gov_milestones WHERE contract_id = $1 ORDER BY sort_order, created_at`, contractID)
@@ -470,6 +475,26 @@ func (s *GovStore) queryRow(ctx context.Context, sql string, args ...any) pgx.Ro
 		return tx.QueryRow(ctx, sql, args...)
 	}
 	return s.pool.QueryRow(ctx, sql, args...)
+}
+
+// query and exec are queryRow's siblings. Work inside InTx must read on the
+// transaction's own connection: while a row is locked, others wait on it with a
+// connection each, and a holder that then needs a second one from a full pool
+// would never get it.
+func (s *GovStore) query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		return tx.Query(ctx, sql, args...)
+	}
+	return s.pool.Query(ctx, sql, args...)
+}
+
+func (s *GovStore) exec(ctx context.Context, sql string, args ...any) error {
+	if tx, ok := outbox.TxFrom(ctx); ok {
+		_, err := tx.Exec(ctx, sql, args...)
+		return err
+	}
+	_, err := s.pool.Exec(ctx, sql, args...)
+	return err
 }
 
 // MoveMilestoneCurrency re-labels a contract's milestones priced in from

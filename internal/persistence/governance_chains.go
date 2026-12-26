@@ -29,9 +29,14 @@ var inFlightQuery = map[string]string{
 	models.ChainGovRequisition: `SELECT COUNT(*) FROM gov_requisitions WHERE ` + inFlightWhere[models.ChainGovRequisition],
 }
 
+// paymentOpenWhere: a payment still has a desk to clear. Its status names the
+// desk it waits at, and the last desk is called "Paid" like the finished state,
+// so the status alone reads a payment waiting to be marked paid as done.
+const paymentOpenWhere = `(status <> 'Paid' OR stage < jsonb_array_length(history))`
+
 // inFlightWhere is what "still being approved" means for each chain's table.
 var inFlightWhere = map[string]string{
-	models.ChainGovPayment:     `status <> 'Paid'`,
+	models.ChainGovPayment:     paymentOpenWhere,
 	models.ChainGovVariation:   `status = 'Pending'`,
 	models.ChainGovRequisition: `status = 'Pending Approval'`,
 }

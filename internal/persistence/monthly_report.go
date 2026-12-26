@@ -39,7 +39,7 @@ func (s *GovStore) ListContractors(ctx context.Context) ([]models.GovContractor,
 }
 
 func (s *GovStore) GetContractor(ctx context.Context, id string) (*models.GovContractor, error) {
-	row := s.pool.QueryRow(ctx, `SELECT `+contractorCols+` FROM gov_contractors WHERE id=$1 OR name=$1`, id)
+	row := s.queryRow(ctx, `SELECT `+contractorCols+` FROM gov_contractors WHERE id=$1 OR name=$1`, id)
 	c, err := scanContractor(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound

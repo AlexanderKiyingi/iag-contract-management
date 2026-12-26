@@ -224,6 +224,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	fromStage := p.Stage
 	_, authorized, paid, aerr := p.Advance(who, nowStamp())
 	if writeStageErr(w, aerr, "payment already fully processed") {
 		return
@@ -235,7 +236,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 	// to reconcile from, because contracts believes it is done.
 	var updated *models.GovPayment
 	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
-		u, uerr := g.gov.UpdatePaymentTx(ctx, *p)
+		u, uerr := g.gov.UpdatePayment(ctx, *p, fromStage)
 		if uerr != nil {
 			return uerr
 		}
@@ -402,50 +403,34 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
+	fromStage := v.Stage
 	approved, aerr := v.Advance(who, nowStamp())
 	if writeStageErr(w, aerr, "variation is not pending") {
 		return
 	}
-	updated, err := g.gov.UpdateVariation(r.Context(), *v)
+	// The final signature, the contract's new value and end date, and the event
+	// that announces them commit together, and only for the caller whose
+	// signature moved the stage. Separately, eight clicks on one variation
+	// added its amount and its extra days up to eight times over.
+	var updated *models.GovVariation
+	newEnd := ""
+	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
+		u, uerr := g.gov.UpdateVariation(ctx, *v, fromStage)
+		if uerr != nil {
+			return uerr
+		}
+		updated = u
+		if !approved {
+			return nil
+		}
+		newEnd, uerr = g.applyVariation(ctx, *u)
+		return uerr
+	})
 	if err != nil {
 		views.WriteError(w, err)
 		return
 	}
 	if approved {
-		// A variation in the contract's main currency moves `value`; one in
-		// another currency adds to the contract's value in that currency.
-		vc, _ := g.gov.GetContract(r.Context(), updated.ContractID)
-		if updated.Amount != 0 {
-			if vc == nil || vc.EffectiveCurrency(updated.Currency) == vc.MainCurrency() {
-				_ = g.gov.AddContractValue(r.Context(), updated.ContractID, updated.Amount)
-			} else {
-				_ = g.gov.AddContractOtherValue(r.Context(), updated.ContractID, vc.EffectiveCurrency(updated.Currency), updated.Amount)
-			}
-		}
-		// An approved time extension moves the contract's end date, as an
-		// approved value change moves its value.
-		newEnd := ""
-		if updated.ExtensionDays != 0 {
-			newEnd, _ = g.gov.ExtendContractEnd(r.Context(), updated.ContractID, updated.ExtensionDays)
-		}
-		if g.events != nil {
-			data := map[string]any{
-				"variationId": updated.ID, "contractId": updated.ContractID, "number": updated.Number,
-				"amount": updated.Amount, "extensionDays": updated.ExtensionDays, "endDate": newEnd,
-			}
-			if c, cerr := g.gov.GetContract(r.Context(), updated.ContractID); cerr == nil {
-				data["contractNumber"] = c.Number
-				// currency is the variation's, since the amount is in it; the
-				// contract's own currency and values travel alongside.
-				data["currency"] = c.EffectiveCurrency(updated.Currency)
-				data["exchangeRate"] = updated.ExchangeRate
-				data["contractCurrency"] = c.MainCurrency()
-				data["pmProjectId"] = c.PMProjectID
-				data["contractValue"] = c.Value
-				data["contractOtherValues"] = otherValuesOrEmpty(c.OtherValues)
-			}
-			g.events.PublishCommercial(r.Context(), "contracts.variation.approved", data, updated.ID)
-		}
 		// Value or end date moved: copies of the contract follow.
 		g.syncContract(r.Context(), updated.ContractID)
 		msg := "Variation " + strings.TrimSpace(updated.Number) + " approved"
@@ -457,6 +442,53 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 	g.notifyGovDecision(r.Context(), "Variation "+strings.TrimSpace(updated.Number),
 		updated.ID, outcomeFor(approved), updated.Stage, "")
 	views.JSON(w, http.StatusOK, updated)
+}
+
+// applyVariation moves the contract by a fully approved variation and queues
+// the event, on the transaction on ctx. It returns the contract's new end date,
+// or "" when the variation did not move it.
+func (g *GovernanceController) applyVariation(ctx context.Context, v models.GovVariation) (string, error) {
+	c, err := g.gov.GetContract(ctx, v.ContractID)
+	if err != nil {
+		return "", err
+	}
+	// A variation in the contract's main currency moves `value`; one in
+	// another currency adds to the contract's value in that currency.
+	cur := c.EffectiveCurrency(v.Currency)
+	if v.Amount != 0 {
+		if cur == c.MainCurrency() {
+			err = g.gov.AddContractValue(ctx, v.ContractID, v.Amount)
+		} else {
+			err = g.gov.AddContractOtherValue(ctx, v.ContractID, cur, v.Amount)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	// An approved time extension moves the contract's end date, as an
+	// approved value change moves its value.
+	newEnd := ""
+	if v.ExtensionDays != 0 {
+		if newEnd, err = g.gov.ExtendContractEnd(ctx, v.ContractID, v.ExtensionDays); err != nil {
+			return "", err
+		}
+	}
+	if g.events == nil {
+		return newEnd, nil
+	}
+	if c, err = g.gov.GetContract(ctx, v.ContractID); err != nil {
+		return "", err
+	}
+	return newEnd, g.events.PublishCommercialTx(ctx, "contracts.variation.approved", map[string]any{
+		"variationId": v.ID, "contractId": v.ContractID, "number": v.Number,
+		"amount": v.Amount, "extensionDays": v.ExtensionDays, "endDate": newEnd,
+		"contractNumber": c.Number,
+		// currency is the variation's, since the amount is in it; the
+		// contract's own currency and values travel alongside.
+		"currency": cur, "exchangeRate": v.ExchangeRate,
+		"contractCurrency": c.MainCurrency(), "pmProjectId": c.PMProjectID,
+		"contractValue": c.Value, "contractOtherValues": otherValuesOrEmpty(c.OtherValues),
+	}, v.ID)
 }
 
 // outcomeFor maps a stage advance onto the two approval templates: a variation
@@ -625,10 +657,11 @@ func (g *GovernanceController) RejectVariation(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
+	fromStage := v.Stage
 	if writeStageErr(w, v.Reject(who, nowStamp(), reason), "variation is not pending") {
 		return
 	}
-	updated, err := g.gov.UpdateVariation(r.Context(), *v)
+	updated, err := g.gov.UpdateVariation(r.Context(), *v, fromStage)
 	if err != nil {
 		views.WriteError(w, err)
 		return
