@@ -591,6 +591,13 @@ func (g *GovernanceController) publishStatus(r *http.Request, c models.GovContra
 		"value":          c.Value,
 		"department":     c.Department,
 	}, c.Number)
+	if next == models.GovUnderReview {
+		g.events.PublishAlertTo(r.Context(), "", models.ContractApprovalAudience, events.DefaultNotifyRecipient(), "approval.pending", map[string]string{
+			"Title": "Contract " + c.Number + " needs approval",
+			"Body": "Contract " + c.Number + " (" + strings.TrimSpace(c.Name) + "), " + amountIn(c.MainCurrency(), c.Value) +
+				", is waiting for approval. Someone other than the person who created it has to approve it.",
+		}, c.ID)
+	}
 }
 
 // publishPMProjectLink emits a project-management-consumable contract lifecycle

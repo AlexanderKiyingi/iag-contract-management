@@ -81,6 +81,7 @@ func (g *GovernanceController) CreateRequisition(w http.ResponseWriter, r *http.
 		views.WriteError(w, err)
 		return
 	}
+	g.notifyRequisition(r.Context(), *created)
 	views.JSON(w, http.StatusCreated, created)
 }
 
@@ -127,8 +128,11 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 			}
 		}
 	}
-	g.notifyGovDecision(r.Context(), "Requisition "+strings.TrimSpace(updated.No),
-		updated.ID, outcomeFor(approved), updated.Stage, updated.Requester)
+	if approved {
+		g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No), updated.ID, "approved", updated.Requester)
+	} else {
+		g.notifyRequisition(r.Context(), *updated)
+	}
 	views.JSON(w, http.StatusOK, updated)
 }
 
@@ -245,8 +249,8 @@ func (g *GovernanceController) RejectRequisition(w http.ResponseWriter, r *http.
 		views.WriteError(w, err)
 		return
 	}
-	g.notifyGovDecision(r.Context(), "Requisition "+strings.TrimSpace(updated.No),
-		updated.ID, "rejected", updated.Stage, updated.Requester)
+	g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No),
+		updated.ID, "rejected", updated.Requester)
 	views.JSON(w, http.StatusOK, updated)
 }
 
