@@ -45,7 +45,7 @@ func TestRetentionRelease_HeldAndOverRelease(t *testing.T) {
 		if _, _, _, err := stored.Advance(testApprover(fmt.Sprintf("approver-%d", i)), "now"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gs.UpdatePayment(ctx, *stored); err != nil {
+		if _, err := gs.UpdatePayment(ctx, *stored, stored.Stage-1); err != nil {
 			t.Fatal(err)
 		}
 	}

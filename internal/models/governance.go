@@ -142,10 +142,28 @@ type GovDoc struct {
 }
 
 type GovActivity struct {
-	Date   string `json:"date"`
-	Actor  string `json:"actor"`
+	Date  string `json:"date"`
+	Actor string `json:"actor"`
+	// ByID is the actor's stable identity (session email, else user id), so a
+	// rule about who did something does not rest on a display name. Entries
+	// written before it existed have none.
+	ByID   string `json:"byId,omitempty"`
 	Action string `json:"action"`
 }
+
+// CreatedBy reports whether a created this contract: the actor of its first
+// activity entry. Older entries carry only a name and are compared on every
+// name a goes by, erring towards yes. Imported contracts were created by nobody.
+func (c GovContract) CreatedBy(a GovActor) bool {
+	if len(c.Activity) == 0 {
+		return false
+	}
+	first := c.Activity[0]
+	return a.signed(stepRecord{By: first.Actor, ByID: first.ByID})
+}
+
+// Ended reports a contract whose life is over: its terms no longer change.
+func (s GovStatus) Ended() bool { return s == GovClosed || s == GovTerminated }
 
 type ScopeItem struct {
 	Task   string `json:"task"`

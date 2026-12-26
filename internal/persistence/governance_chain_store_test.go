@@ -174,7 +174,7 @@ func TestChainStore_SeedsFromTodaysChainsAndPinsRecords(t *testing.T) {
 			if aerr != nil {
 				t.Fatalf("%s advance %d: %v", id, i, aerr)
 			}
-			if _, err := gs.UpdatePayment(ctx, *p); err != nil {
+			if _, err := gs.UpdatePayment(ctx, *p, p.Stage-1); err != nil {
 				t.Fatal(err)
 			}
 			if authorized {

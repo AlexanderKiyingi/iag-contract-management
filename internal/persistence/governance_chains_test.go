@@ -121,7 +121,7 @@ func TestApprovalMatrix_PutValidatesAndRefusesStructuralEditsInFlight(t *testing
 	// Once nothing is in flight the structural edit goes through.
 	stored, _ := gs.GetRequisition(ctx, rq.ID)
 	stored.Status = "Rejected"
-	if _, err := gs.UpdateRequisition(ctx, *stored); err != nil {
+	if _, err := gs.UpdateRequisition(ctx, *stored, stored.Stage, "Pending Approval"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gs.ReplaceApprovalChain(ctx, cut); err != nil {

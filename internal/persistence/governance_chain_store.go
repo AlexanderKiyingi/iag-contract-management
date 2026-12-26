@@ -218,7 +218,7 @@ func (g *GovStore) pinsOf(ctx context.Context, table, where string, args ...any)
 	if g.ChainStore() == nil {
 		return nil, nil
 	}
-	rows, err := g.pool.Query(ctx, `SELECT id, chain_key FROM `+table+` WHERE `+where, args...)
+	rows, err := g.query(ctx, `SELECT id, chain_key FROM `+table+` WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}

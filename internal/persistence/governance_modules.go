@@ -63,15 +63,17 @@ func (s *GovStore) CreateRequisition(ctx context.Context, r models.GovRequisitio
 	return s.scanReqPinned(ctx, row)
 }
 
-func (s *GovStore) UpdateRequisition(ctx context.Context, r models.GovRequisition) (*models.GovRequisition, error) {
+// UpdateRequisition is the chain writer. fromStage and fromStatus are what the
+// caller read; if the request has moved since, ErrGovStale comes back.
+func (s *GovStore) UpdateRequisition(ctx context.Context, r models.GovRequisition, fromStage int, fromStatus string) (*models.GovRequisition, error) {
 	app, _ := jsonb(r.Approvals)
-	row := s.pool.QueryRow(ctx, `
+	row := s.queryRow(ctx, `
 		UPDATE gov_requisitions SET status=$2, stage=$3, approvals=$4::jsonb, linked_contract=$5, updated_at=NOW()
-		WHERE id=$1 RETURNING `+reqCols,
-		r.ID, r.Status, r.Stage, app, r.LinkedContract)
+		WHERE id=$1 AND stage=$6 AND status=$7 RETURNING `+reqCols,
+		r.ID, r.Status, r.Stage, app, r.LinkedContract, fromStage, fromStatus)
 	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrGovNotFound
+		return nil, ErrGovStale
 	}
 	return rr, err
 }
@@ -83,12 +85,12 @@ func (s *GovStore) UpdateRequisitionDetails(ctx context.Context, r models.GovReq
 		UPDATE gov_requisitions SET no=$2, title=$3, department=$4, requester=$5, type=$6,
 			procurement_method=$7, supplier=$8, estimate=$9, budget_code=$10, urgency=$11,
 			justification=$12, pm_project_id=$13, updated_at=NOW()
-		WHERE id=$1 RETURNING `+reqCols,
+		WHERE id=$1 AND stage=$14 AND status=$15 RETURNING `+reqCols,
 		r.ID, r.No, r.Title, r.Department, r.Requester, r.Type, r.ProcurementMethod, r.Supplier,
-		r.Estimate, r.BudgetCode, r.Urgency, r.Justification, r.PMProjectID)
+		r.Estimate, r.BudgetCode, r.Urgency, r.Justification, r.PMProjectID, r.Stage, r.Status)
 	rr, err := s.scanReqPinned(ctx, row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrGovNotFound
+		return nil, ErrGovStale
 	}
 	return rr, err
 }

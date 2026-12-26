@@ -153,6 +153,13 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		views.Error(w, http.StatusBadRequest, "invalid status")
 		return
 	}
+	// A contract starts at the start of its lifecycle. Created further along it
+	// would have skipped the approval every other contract needs.
+	if status != models.GovDraft && status != models.GovUnderReview {
+		views.Error(w, http.StatusUnprocessableEntity,
+			"a new contract starts as Draft or Under Review; it becomes "+string(status)+" through approval")
+		return
+	}
 	execStatus := in.ExecutionStatus
 	if execStatus == "" {
 		execStatus = models.ExecNotStarted
@@ -191,7 +198,7 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		PlannedCompletion: in.PlannedCompletion,
 		PMProjectID:       strings.TrimSpace(in.PMProjectID),
 		Documents:         in.Documents,
-		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), Action: "Contract created in " + string(status) + " status"}},
+		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID, Action: "Contract created in " + string(status) + " status"}},
 	}
 	normalizeContractRate(&c)
 	created, err := g.gov.CreateContract(r.Context(), c)
@@ -209,7 +216,10 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 }
 
 func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Request) {
-	if !requirePerm(r.Context(), g.model, w, "contracts.update") {
+	// Management signs contracts without being able to edit them: its approver
+	// role may decide a contract under review and change nothing else.
+	canUpdate := g.model.HasPermissionCtx(r.Context(), "contracts.update")
+	if !canUpdate && !requirePerm(r.Context(), g.model, w, contractApprovalPerm) {
 		return
 	}
 	existing, err := g.gov.GetContract(r.Context(), pathSegmentAfter(r, "contracts"))
@@ -219,6 +229,15 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	var p models.GovContractPatch
 	if err := decodeJSON(r, &p); err != nil {
 		views.Error(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if !canUpdate && !contractDecisionOnly(*existing, p) {
+		views.WriteError(w, models.ErrForbidden)
+		return
+	}
+	if existing.Status.Ended() && patchesTerms(*existing, p) {
+		views.Error(w, http.StatusConflict, "this contract is "+strings.ToLower(string(existing.Status))+
+			", so its value, dates, parties and currency can no longer change")
 		return
 	}
 
@@ -235,6 +254,18 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 			views.Error(w, http.StatusUnprocessableEntity,
 				"invalid transition: "+string(existing.Status)+" → "+string(*p.Status))
 			return
+		}
+		// Whoever created a contract does not approve it — administrators
+		// included, as with every other approval here.
+		if *p.Status == models.GovApproved {
+			who, ok := g.approver(w, r, "")
+			if !ok {
+				return
+			}
+			if existing.CreatedBy(who) {
+				views.Error(w, http.StatusForbidden, "you created this contract, so someone else has to approve it")
+				return
+			}
 		}
 		statusChanged = true
 	}
@@ -301,7 +332,7 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	applyContractPatch(existing, p)
 	if statusChanged {
 		existing.Activity = append(existing.Activity, models.GovActivity{
-			Date: nowStamp(), Actor: g.actor(r),
+			Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID,
 			Action: "Status changed: " + string(prevStatus) + " → " + string(existing.Status),
 		})
 	}
@@ -592,6 +623,35 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 }
 
 func nowStamp() string { return time.Now().UTC().Format("02 Jan 2006 15:04") }
+
+// contractApprovalPerm lets Management decide a contract under review. It is the
+// permission Management already signs requests with, so its approver role needs
+// no new grant.
+const contractApprovalPerm = "contracts.approve_requisition_management"
+
+// contractDecisionOnly reports whether p does nothing but approve, or send back
+// to draft, a contract under review.
+func contractDecisionOnly(c models.GovContract, p models.GovContractPatch) bool {
+	if c.Status != models.GovUnderReview || p.Status == nil ||
+		(*p.Status != models.GovApproved && *p.Status != models.GovDraft) {
+		return false
+	}
+	p.Status = nil
+	return p == models.GovContractPatch{}
+}
+
+// patchesTerms reports whether p changes what was agreed. Restating a term as
+// it stands is not a change, and documents may still be added to an ended
+// contract.
+func patchesTerms(c models.GovContract, p models.GovContractPatch) bool {
+	n := c
+	applyContractPatch(&n, p)
+	return n.Number != c.Number || n.Name != c.Name || n.Type != c.Type ||
+		n.Contractor != c.Contractor || n.ContractorID != c.ContractorID ||
+		n.StartDate != c.StartDate || n.EndDate != c.EndDate ||
+		n.Value != c.Value || n.Retention != c.Retention || n.VariationTotal != c.VariationTotal ||
+		n.MainCurrency() != c.MainCurrency() || n.ExchangeRate != c.ExchangeRate
+}
 
 func applyContractPatch(c *models.GovContract, p models.GovContractPatch) {
 	if p.Number != nil {

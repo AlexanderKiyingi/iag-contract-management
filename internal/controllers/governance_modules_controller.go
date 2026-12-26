@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -97,11 +98,12 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	fromStage, fromStatus := rq.Stage, rq.Status
 	approved, aerr := rq.Advance(who, nowStamp())
 	if writeStageErr(w, aerr, "requisition is not pending approval") {
 		return
 	}
-	updated, err := g.gov.UpdateRequisition(r.Context(), *rq)
+	updated, err := g.gov.UpdateRequisition(r.Context(), *rq, fromStage, fromStatus)
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -234,10 +236,11 @@ func (g *GovernanceController) RejectRequisition(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
+	fromStage, fromStatus := rq.Stage, rq.Status
 	if writeStageErr(w, rq.Reject(who, nowStamp(), reason), "requisition is not pending approval") {
 		return
 	}
-	updated, err := g.gov.UpdateRequisition(r.Context(), *rq)
+	updated, err := g.gov.UpdateRequisition(r.Context(), *rq, fromStage, fromStatus)
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -283,9 +286,21 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 		Type: rq.Type, Department: rq.Department, Value: rq.Estimate, Status: models.GovDraft,
 		PMProjectID: rq.PMProjectID, // inherit the requisition's parent PM project
 		Documents:   rq.Docs,
-		Activity:    []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), Action: "Created from requisition " + rq.No}},
+		Activity:    []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID, Action: "Created from requisition " + rq.No}},
 	}
-	created, err := g.gov.CreateContract(r.Context(), contract)
+	// Claim the request before creating the contract, in one transaction: two
+	// clicks at once then make one contract, and the second is told so.
+	rq.LinkedContract = &contract.ID
+	rq.Status = "Converted"
+	var created *models.GovContract
+	err = g.gov.InTx(r.Context(), func(ctx context.Context) error {
+		if _, uerr := g.gov.UpdateRequisition(ctx, *rq, rq.Stage, "Approved"); uerr != nil {
+			return uerr
+		}
+		c, cerr := g.gov.CreateContract(ctx, contract)
+		created = c
+		return cerr
+	})
 	if err != nil {
 		views.WriteError(w, err)
 		return
@@ -294,12 +309,6 @@ func (g *GovernanceController) ConvertRequisition(w http.ResponseWriter, r *http
 	g.syncContract(r.Context(), created.ID)
 	if g.chat != nil {
 		go g.ensureContractThread(g.model.SessionFromRequest(r.Context()).UserID, *created)
-	}
-	rq.LinkedContract = &created.ID
-	rq.Status = "Converted"
-	if _, err := g.gov.UpdateRequisition(r.Context(), *rq); err != nil {
-		views.WriteError(w, err)
-		return
 	}
 	if g.events != nil {
 		g.events.PublishCommercial(r.Context(), "contracts.requisition.converted", map[string]any{

@@ -104,7 +104,7 @@ func TestGovernanceHTTP_StagePermissionAndIdentity(t *testing.T) {
 	// A record from before byId existed names Bob only by display name.
 	stored, _ := gs.GetRequisition(ctx, rq.ID)
 	stored.Approvals[1] = models.VariationApproval{Step: "Department Head", By: "Bob", Date: "old"}
-	if _, err := gs.UpdateRequisition(ctx, *stored); err != nil {
+	if _, err := gs.UpdateRequisition(ctx, *stored, stored.Stage, stored.Status); err != nil {
 		t.Fatal(err)
 	}
 	w = call(g.AdvanceRequisition, "POST", adv, `{}`, bob)
