@@ -612,12 +612,17 @@ func (s *GovStore) CreateActionItem(ctx context.Context, a models.ActionItem) (*
 	return scanActionItem(row)
 }
 
+// UpdateActionItem saves an action item. Moving it to another period gives it
+// the next number there, since (period, seq) is unique.
 func (s *GovStore) UpdateActionItem(ctx context.Context, a models.ActionItem) (*models.ActionItem, error) {
 	row := s.pool.QueryRow(ctx, `
 		UPDATE gov_action_items SET
-			priority=$2, text=$3, party=$4, target=$5, status=$6, updated_at=NOW()
+			priority=$2, text=$3, party=$4, target=$5, status=$6, period=$7,
+			seq=CASE WHEN period=$7 THEN seq
+			         ELSE (SELECT COALESCE(MAX(x.seq),0)+1 FROM gov_action_items x WHERE x.period=$7) END,
+			updated_at=NOW()
 		WHERE id=$1 RETURNING `+actionItemCols,
-		a.ID, a.Priority, a.Text, a.Party, a.Target, a.Status)
+		a.ID, a.Priority, a.Text, a.Party, a.Target, a.Status, a.Period)
 	aa, err := scanActionItem(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
