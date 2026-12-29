@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"time"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
 	"github.com/alvor-technologies/iag-contract-management/internal/outbox"
@@ -61,4 +62,21 @@ func (s *GovStore) ReleaseRetention(ctx context.Context, c models.GovContract,
 		return nil, err
 	}
 	return rel, nil
+}
+
+// PaymentPosition reads where a contract's payments stand.
+func (s *GovStore) PaymentPosition(ctx context.Context, c models.GovContract, asOf time.Time) (models.PaymentPosition, error) {
+	ms, err := s.ListMilestones(ctx, c.ID)
+	if err != nil {
+		return models.PaymentPosition{}, err
+	}
+	payments, err := s.ListPayments(ctx, c.ID, "")
+	if err != nil {
+		return models.PaymentPosition{}, err
+	}
+	releases, err := s.ListRetentionReleases(ctx, c.ID)
+	if err != nil {
+		return models.PaymentPosition{}, err
+	}
+	return models.NewPaymentPosition(c, ms, payments, releases, asOf), nil
 }

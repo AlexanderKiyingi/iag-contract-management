@@ -497,6 +497,7 @@ func (g *GovernanceController) CreateMilestone(w http.ResponseWriter, r *http.Re
 		views.WriteError(w, err)
 		return
 	}
+	g.syncContract(r.Context(), created.ContractID)
 	views.JSON(w, http.StatusCreated, created)
 }
 
@@ -508,6 +509,7 @@ func (g *GovernanceController) PatchMilestone(w http.ResponseWriter, r *http.Req
 	if g.handleErr(w, err) {
 		return
 	}
+	from := existing.ContractID
 	var p models.GovMilestonePatch
 	if err := decodeJSON(r, &p); err != nil {
 		views.Error(w, http.StatusBadRequest, "invalid JSON body")
@@ -558,6 +560,10 @@ func (g *GovernanceController) PatchMilestone(w http.ResponseWriter, r *http.Req
 		views.WriteError(w, err)
 		return
 	}
+	g.syncContract(r.Context(), updated.ContractID)
+	if from != updated.ContractID {
+		g.syncContract(r.Context(), from)
+	}
 	views.JSON(w, http.StatusOK, updated)
 }
 
@@ -565,8 +571,13 @@ func (g *GovernanceController) DeleteMilestone(w http.ResponseWriter, r *http.Re
 	if !requirePerm(r.Context(), g.model, w, "milestones.delete") {
 		return
 	}
+	// Read first: the contract it was on is told, and the row is about to go.
+	existing, _ := g.gov.GetMilestone(r.Context(), lastPathSegment(r))
 	if g.handleErr(w, g.gov.DeleteMilestone(r.Context(), lastPathSegment(r))) {
 		return
+	}
+	if existing != nil {
+		g.syncContract(r.Context(), existing.ContractID)
 	}
 	views.NoContent(w)
 }

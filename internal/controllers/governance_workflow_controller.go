@@ -128,6 +128,7 @@ func (g *GovernanceController) CreatePayment(w http.ResponseWriter, r *http.Requ
 		views.WriteError(w, err)
 		return
 	}
+	g.syncContract(r.Context(), created.ContractID)
 	g.notifyPayment(r.Context(), *created)
 	views.JSON(w, http.StatusCreated, created)
 }
@@ -208,6 +209,7 @@ func (g *GovernanceController) PatchPayment(w http.ResponseWriter, r *http.Reque
 		views.WriteError(w, err)
 		return
 	}
+	g.syncContract(r.Context(), updated.ContractID)
 	views.JSON(w, http.StatusOK, updated)
 }
 
@@ -305,6 +307,7 @@ func (g *GovernanceController) AdvancePayment(w http.ResponseWriter, r *http.Req
 	if paid {
 		g.postContractSystem(updated.ContractID, "Payment marked paid")
 	}
+	g.syncContract(r.Context(), updated.ContractID)
 	g.notifyPayment(r.Context(), *updated)
 	views.JSON(w, http.StatusOK, updated)
 }

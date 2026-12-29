@@ -2,8 +2,10 @@ package controllers
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/alvor-technologies/iag-contract-management/internal/events"
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
@@ -52,12 +54,28 @@ func (g *GovernanceController) syncContract(ctx context.Context, id string) {
 	if g.events == nil || strings.TrimSpace(id) == "" {
 		return
 	}
+	asOf := time.Now()
 	c, err := g.gov.GetContract(ctx, id)
 	if err != nil || c == nil {
 		return
 	}
 	g.events.PublishCommercial(ctx, events.TypeGovContractSynced,
-		contractSyncData(*c, g.contractorPartyID(ctx, c.ContractorID)), c.ID)
+		g.withPosition(ctx, contractSyncData(*c, g.contractorPartyID(ctx, c.ContractorID)), *c, asOf), c.ID)
+}
+
+// withPosition adds where the contract's payments stand (paymentPosition), for
+// the project and procurement copies. asOf is taken before the contract was
+// read, so of two overlapping sends the one that read first counts as older.
+// If the payments cannot be read the key is left out, and copies keep the
+// position they have.
+func (g *GovernanceController) withPosition(ctx context.Context, data map[string]any, c models.GovContract, asOf time.Time) map[string]any {
+	pos, err := g.gov.PaymentPosition(ctx, c, asOf)
+	if err != nil {
+		slog.Warn("contract payment position not sent", "contract", c.Number, "err", err)
+		return data
+	}
+	data["paymentPosition"] = pos
+	return data
 }
 
 // syncContractRemoved tells copies the contract is gone.
@@ -101,6 +119,7 @@ func (g *GovernanceController) RepublishContracts(w http.ResponseWriter, r *http
 		views.Error(w, http.StatusServiceUnavailable, "the event bus is off; nothing can be republished")
 		return
 	}
+	asOf := time.Now()
 	list, err := g.gov.ListContracts(r.Context())
 	if err != nil {
 		views.WriteError(w, err)
@@ -113,7 +132,8 @@ func (g *GovernanceController) RepublishContracts(w http.ResponseWriter, r *http
 			party = g.contractorPartyID(r.Context(), c.ContractorID)
 			parties[c.ContractorID] = party
 		}
-		g.events.PublishCommercial(r.Context(), events.TypeGovContractSynced, contractSyncData(c, party), c.ID)
+		g.events.PublishCommercial(r.Context(), events.TypeGovContractSynced,
+			g.withPosition(r.Context(), contractSyncData(c, party), c, asOf), c.ID)
 	}
 	views.JSON(w, http.StatusOK, map[string]any{"republished": len(list)})
 }
