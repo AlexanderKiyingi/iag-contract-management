@@ -39,6 +39,7 @@ func TestGovernanceRoutePatternsRegister(t *testing.T) {
 	gov.GET("/contractors/:id", h)
 	gov.PATCH("/contractors/:id", h)
 	gov.DELETE("/contractors/:id", h)
+	gov.GET("/people", h)
 	gov.GET("/project-managers", h)
 	gov.POST("/project-managers", h)
 	gov.DELETE("/project-managers/:id", h)

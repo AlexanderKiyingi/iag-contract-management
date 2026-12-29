@@ -98,7 +98,8 @@ const govContractCols = `id, number, name, contractor, contractor_id, contractor
 	start_date, end_date, location, pm, department, value, retention, status,
 	execution_status, progress, received, variation_total, planned_completion,
 	documents, activity, created_at, updated_at, pm_project_id, conversation_id,
-	COALESCE(currency,'') AS currency, other_values, exchange_rate::float8`
+	COALESCE(currency,'') AS currency, other_values, exchange_rate::float8,
+	manager_employee_no, manager_email`
 
 func (s *GovStore) ListContracts(ctx context.Context) ([]models.GovContract, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+govContractCols+` FROM gov_contracts ORDER BY created_at DESC`)
@@ -146,13 +147,15 @@ func (s *GovStore) CreateContract(ctx context.Context, c models.GovContract) (*m
 		INSERT INTO gov_contracts
 			(id, number, name, contractor, contractor_id, contractor_contact, type, start_date, end_date,
 			 location, pm, department, value, retention, status, execution_status, progress, received,
-			 variation_total, planned_completion, documents, activity, pm_project_id, conversation_id, currency, exchange_rate)
+			 variation_total, planned_completion, documents, activity, pm_project_id, conversation_id, currency, exchange_rate,
+			 manager_employee_no, manager_email)
 		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14,$15,$16,$17,$18,
-		        $19,NULLIF($20,''),$21::jsonb,$22::jsonb,$23,$24,COALESCE(NULLIF($25,''),'UGX'),$26)
+		        $19,NULLIF($20,''),$21::jsonb,$22::jsonb,$23,$24,COALESCE(NULLIF($25,''),'UGX'),$26,$27,$28)
 		RETURNING `+govContractCols,
 		c.ID, c.Number, c.Name, c.Contractor, c.ContractorID, c.ContractorContact, c.Type, c.StartDate, c.EndDate,
 		c.Location, c.PM, c.Department, c.Value, c.Retention, string(c.Status), exec, c.Progress, c.Received,
-		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.ExchangeRate)
+		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.ExchangeRate,
+		c.ManagerEmployeeNo, c.ManagerEmail)
 	return scanGovContract(row)
 }
 
@@ -172,12 +175,13 @@ func (s *GovStore) UpdateContract(ctx context.Context, c models.GovContract) (*m
 			value=$12, retention=$13, status=$14, execution_status=$15, progress=$16, received=$17,
 			variation_total=$18, planned_completion=NULLIF($19,''), documents=$20::jsonb, activity=$21::jsonb,
 			pm_project_id=$22, conversation_id=$23, currency=COALESCE(NULLIF($24,''),'UGX'),
-			number=$25, exchange_rate=$26, updated_at=NOW()
+			number=$25, exchange_rate=$26, manager_employee_no=$27, manager_email=$28, updated_at=NOW()
 		WHERE id=$1
 		RETURNING `+govContractCols,
 		c.ID, c.Name, c.Contractor, c.ContractorID, c.ContractorContact, c.Type, c.StartDate, c.EndDate,
 		c.Location, c.PM, c.Department, c.Value, c.Retention, string(c.Status), exec, c.Progress, c.Received,
-		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.Number, c.ExchangeRate)
+		c.VariationTotal, c.PlannedCompletion, docs, act, c.PMProjectID, c.ConversationID, c.Currency, c.Number, c.ExchangeRate,
+		c.ManagerEmployeeNo, c.ManagerEmail)
 	cc, err := scanGovContract(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrGovNotFound
@@ -412,7 +416,8 @@ func scanGovContract(row pgx.Row) (*models.GovContract, error) {
 	if err := row.Scan(&c.ID, &c.Number, &c.Name, &c.Contractor, &contractorID, &c.ContractorContact, &c.Type,
 		&startDate, &endDate, &c.Location, &c.PM, &c.Department, &c.Value, &c.Retention, &status,
 		&execStatus, &c.Progress, &c.Received, &c.VariationTotal, &plannedCompletion,
-		&docs, &act, &created, &updated, &c.PMProjectID, &c.ConversationID, &c.Currency, &others, &c.ExchangeRate); err != nil {
+		&docs, &act, &created, &updated, &c.PMProjectID, &c.ConversationID, &c.Currency, &others, &c.ExchangeRate,
+		&c.ManagerEmployeeNo, &c.ManagerEmail); err != nil {
 		return nil, err
 	}
 	c.OtherValues = map[string]int64{}

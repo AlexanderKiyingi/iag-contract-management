@@ -244,6 +244,8 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.DELETE("/contractors/:id", wrap(mvc.Governance.DeleteContractor))
 
 	// Project managers — governed dropdown source for the contract form.
+	// HR's working staff, for picking a contract's manager.
+	gov.GET("/people", wrap(mvc.Governance.ListPeople))
 	gov.GET("/project-managers", wrap(mvc.Governance.ListProjectManagers))
 	gov.POST("/project-managers", wrap(mvc.Governance.CreateProjectManager))
 	gov.DELETE("/project-managers/:id", wrap(mvc.Governance.DeleteProjectManager))

@@ -10,6 +10,7 @@ import (
 
 	"github.com/alvor-technologies/iag-contract-management/internal/chat"
 	"github.com/alvor-technologies/iag-contract-management/internal/events"
+	"github.com/alvor-technologies/iag-contract-management/internal/hr"
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
 	"github.com/alvor-technologies/iag-contract-management/internal/persistence"
 	"github.com/alvor-technologies/iag-contract-management/internal/views"
@@ -25,6 +26,7 @@ type GovernanceController struct {
 	events *events.Bus
 	docs   *objstore.Presigner // nil when object storage is unconfigured
 	chat   *chat.Service       // nil when chat is unconfigured
+	people *hr.Directory       // nil when HR is not connected
 }
 
 // ChainStore is the platform chain store when APPROVAL_CHAINS_FROM_DB is on,
@@ -185,6 +187,8 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		EndDate:           in.EndDate,
 		Location:          in.Location,
 		PM:                in.PM,
+		ManagerEmployeeNo: strings.TrimSpace(in.ManagerEmployeeNo),
+		ManagerEmail:      strings.TrimSpace(in.ManagerEmail),
 		Department:        in.Department,
 		Value:             in.Value,
 		Currency:          cur,
@@ -199,6 +203,13 @@ func (g *GovernanceController) CreateContract(w http.ResponseWriter, r *http.Req
 		PMProjectID:       strings.TrimSpace(in.PMProjectID),
 		Documents:         in.Documents,
 		Activity:          []models.GovActivity{{Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID, Action: "Contract created in " + string(status) + " status"}},
+	}
+	if strings.TrimSpace(c.PM) == "" {
+		c.ManagerEmployeeNo, c.ManagerEmail = "", ""
+	}
+	if !validManagerEmail(c.ManagerEmail) {
+		views.Error(w, http.StatusBadRequest, "managerEmail must be one email address")
+		return
 	}
 	normalizeContractRate(&c)
 	created, err := g.gov.CreateContract(r.Context(), c)
@@ -326,6 +337,11 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 	}
 	if p.ExchangeRate != nil && !models.ValidRate(*p.ExchangeRate) {
 		views.Error(w, http.StatusBadRequest, "exchangeRate must be zero or more")
+		return
+	}
+
+	if p.ManagerEmail != nil && !validManagerEmail(strings.TrimSpace(*p.ManagerEmail)) {
+		views.Error(w, http.StatusBadRequest, "managerEmail must be one email address")
 		return
 	}
 
@@ -592,11 +608,21 @@ func (g *GovernanceController) publishStatus(r *http.Request, c models.GovContra
 		"department":     c.Department,
 	}, c.Number)
 	if next == models.GovUnderReview {
-		g.events.PublishAlertTo(r.Context(), "", models.ContractApprovalAudience, events.DefaultNotifyRecipient(), "approval.pending", map[string]string{
+		vars := map[string]string{
 			"Title": "Contract " + c.Number + " needs approval",
 			"Body": "Contract " + c.Number + " (" + strings.TrimSpace(c.Name) + "), " + amountIn(c.MainCurrency(), c.Value) +
 				", is waiting for approval. Someone other than the person who created it has to approve it.",
-		}, c.ID)
+		}
+		g.events.PublishAlertTo(r.Context(), "", models.ContractApprovalAudience, events.DefaultNotifyRecipient(), "approval.pending", vars, c.ID)
+		g.tellManager(r.Context(), &c, "approval.pending", vars, c.ID)
+	}
+	// The outcome of that approval: signed off, or sent back to be corrected.
+	if prev == models.GovUnderReview && (next == models.GovApproved || next == models.GovDraft) {
+		outcome := "approved"
+		if next == models.GovDraft {
+			outcome = "sent back to draft"
+		}
+		g.notifyGovDecision(r.Context(), "Contract "+c.Number, c.ID, outcome, "", &c)
 	}
 }
 
@@ -622,6 +648,7 @@ func (g *GovernanceController) publishPMProjectLink(r *http.Request, c models.Go
 		// What approved variations added in other currencies, so the project
 		// shows the whole contract, not only its main-currency value.
 		"otherValues": otherValuesOrEmpty(c.OtherValues),
+		"managerName": strings.TrimSpace(c.PM),
 	}
 	if prev != "" && prev != now {
 		data["previousPmProjectId"] = prev
@@ -685,9 +712,7 @@ func applyContractPatch(c *models.GovContract, p models.GovContractPatch) {
 	if p.Location != nil {
 		c.Location = *p.Location
 	}
-	if p.PM != nil {
-		c.PM = *p.PM
-	}
+	applyManagerPatch(c, p)
 	if p.Department != nil {
 		c.Department = *p.Department
 	}

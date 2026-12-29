@@ -36,6 +36,9 @@ type Config struct {
 	// ChatAPIURL is the iag-chat base (gateway: .../api/v1/chat); empty disables
 	// contract discussion threads.
 	ChatAPIURL string
+	// UpstreamERP is HR (iag-erp), read for its staff list; empty disables the
+	// contract manager picker.
+	UpstreamERP string
 
 	AllowedOrigins  []string
 	RateLimitPerMin int
@@ -153,6 +156,7 @@ func Load() Config {
 		ServiceClientID:     envStr("SERVICE_CLIENT_ID", "iag-contract-management"),
 		ServiceClientSecret: envStr("SERVICE_CLIENT_SECRET", ""),
 		AuthTokenURL:        envStr("AUTH_TOKEN_URL", strings.TrimRight(issuer, "/")+"/oauth/token"),
+		UpstreamERP:         strings.TrimSpace(envStr("UPSTREAM_ERP", "")),
 		ChatAPIURL:          strings.TrimRight(strings.TrimSpace(envStr("CHAT_API_URL", "")), "/"),
 
 		AllowedOrigins:       allowed,

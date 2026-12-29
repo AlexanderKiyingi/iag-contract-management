@@ -64,7 +64,7 @@ func (g *GovernanceController) PortalContracts(w http.ResponseWriter, r *http.Re
 	out := make([]models.GovContract, 0)
 	for _, k := range all {
 		if k.ContractorID == c.ID {
-			out = append(out, k)
+			out = append(out, forContractor(k))
 		}
 	}
 	views.JSON(w, http.StatusOK, map[string]any{"items": out})
@@ -80,7 +80,7 @@ func (g *GovernanceController) PortalContract(w http.ResponseWriter, r *http.Req
 	if con == nil {
 		return
 	}
-	views.JSON(w, http.StatusOK, con)
+	views.JSON(w, http.StatusOK, forContractor(*con))
 }
 
 // PortalMilestones lists milestones for an owned contract.

@@ -10,6 +10,7 @@ import (
 	"github.com/alvor-technologies/iag-contract-management/internal/config"
 	"github.com/alvor-technologies/iag-contract-management/internal/controllers"
 	"github.com/alvor-technologies/iag-contract-management/internal/events"
+	"github.com/alvor-technologies/iag-contract-management/internal/hr"
 	"github.com/alvor-technologies/iag-contract-management/internal/models"
 	"github.com/alvor-technologies/iag-contract-management/internal/persistence"
 	"github.com/alvor-technologies/iag-platform-go/objstore"
@@ -73,7 +74,7 @@ func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
 	if cfg.ApprovalChainsFromDB {
 		useStoredApprovalChains(govStore)
 	}
-	return &MVC{
+	mvc := &MVC{
 		Config:    cfg,
 		Model:     store,
 		Postgres:  pg,
@@ -95,4 +96,6 @@ func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
 		Exports:     controllers.NewExportsController(store),
 		Admin:       controllers.NewAdminController(store, pg, bus),
 	}
+	mvc.Governance.UseDirectory(hr.New(cfg.UpstreamERP, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret))
+	return mvc
 }
