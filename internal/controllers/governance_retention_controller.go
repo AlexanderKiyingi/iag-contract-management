@@ -84,6 +84,7 @@ func (g *GovernanceController) ReleaseRetention(w http.ResponseWriter, r *http.R
 		g.handleErr(w, err)
 		return
 	}
+	g.syncContract(r.Context(), c.ID)
 	g.postContractSystem(c.ID, "Retention released (by "+who.StoredName()+"): "+reason)
 	views.JSON(w, http.StatusOK, out)
 }
