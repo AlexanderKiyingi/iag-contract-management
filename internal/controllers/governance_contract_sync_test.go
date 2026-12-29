@@ -13,6 +13,7 @@ func TestContractSyncDataCarriesTheWholeContract(t *testing.T) {
 		Contractor: "Matovu Engineering", ContractorID: "GCON-1",
 		Type: "Works", Department: "Estates", StartDate: "2026-01-05", EndDate: "2026-06-30",
 		Value: 50_000_000, Currency: "", OtherValues: nil, Status: models.GovActive,
+		PM: "Ann Akello", ManagerEmail: "ann@iag.test",
 		UpdatedAt: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC),
 	}
 	d := contractSyncData(c, "party-9")
@@ -25,6 +26,14 @@ func TestContractSyncDataCarriesTheWholeContract(t *testing.T) {
 	for k, v := range want {
 		if d[k] != v {
 			t.Errorf("%s = %v, want %v", k, d[k], v)
+		}
+	}
+	if d["managerName"] != "Ann Akello" {
+		t.Errorf("managerName = %v", d["managerName"])
+	}
+	for k, v := range d {
+		if v == "ann@iag.test" {
+			t.Errorf("%s carries the manager's address to other services", k)
 		}
 	}
 	if d["value"] != int64(50_000_000) {

@@ -443,7 +443,7 @@ func (g *GovernanceController) AdvanceVariation(w http.ResponseWriter, r *http.R
 		g.postContractSystem(updated.ContractID, msg)
 	}
 	if approved {
-		g.notifyGovDecision(r.Context(), "Variation "+strings.TrimSpace(updated.Number), updated.ID, "approved", "")
+		g.notifyGovDecision(r.Context(), "Variation "+strings.TrimSpace(updated.Number), updated.ID, "approved", "", g.contractOf(r.Context(), updated.ContractID))
 	} else {
 		g.notifyVariation(r.Context(), *updated)
 	}
@@ -499,10 +499,11 @@ func (g *GovernanceController) applyVariation(ctx context.Context, v models.GovV
 
 // notifyWaiting tells whoever holds the step a record now sits on that it needs
 // them. Each step has its own address list, so a team hears only about its own;
-// a list nobody has filled in falls back to the shared one.
+// a list nobody has filled in falls back to the shared one. The manager of the
+// contract it is on (c, nil when there is none) is told too.
 //
 // Best effort, like notifyGovDecision: the change is already saved.
-func (g *GovernanceController) notifyWaiting(ctx context.Context, chain, recorded string, stage int, what, detail, id string) {
+func (g *GovernanceController) notifyWaiting(ctx context.Context, chain, recorded string, stage int, what, detail, id string, c *models.GovContract) {
 	if g.events == nil {
 		return
 	}
@@ -518,9 +519,15 @@ func (g *GovernanceController) notifyWaiting(ctx context.Context, chain, recorde
 	if chain == models.ChainGovPayment && desk.Desk == models.PaymentPaidDesk {
 		ask = "It has been authorised and is waiting to be marked as paid."
 	}
+	body := strings.TrimSpace(what + detail + ". " + ask)
 	g.events.PublishAlertTo(ctx, "", desk.Audience(), events.DefaultNotifyRecipient(), "approval.pending", map[string]string{
 		"Title": what + " needs you: " + step,
-		"Body":  strings.TrimSpace(what + detail + ". " + ask),
+		"Body":  body,
+	}, id)
+	// The manager is told where it is, not asked to sign: that is the step's.
+	g.tellManager(ctx, c, "approval.pending", map[string]string{
+		"Title": what + " is waiting for approval: " + step,
+		"Body":  body,
 	}, id)
 }
 
@@ -535,7 +542,7 @@ func (g *GovernanceController) notifyWaiting(ctx context.Context, chain, recorde
 //
 // Best effort: the decision is committed and must not fail on a notification
 // problem.
-func (g *GovernanceController) notifyGovDecision(ctx context.Context, what, id, outcome, preferred string) {
+func (g *GovernanceController) notifyGovDecision(ctx context.Context, what, id, outcome, preferred string, c *models.GovContract) {
 	if g.events == nil {
 		return
 	}
@@ -545,10 +552,12 @@ func (g *GovernanceController) notifyGovDecision(ctx context.Context, what, id, 
 	if strings.Contains(preferred, "@") {
 		recipient, audience = strings.TrimSpace(preferred), ""
 	}
-	g.events.PublishAlertTo(ctx, "", audience, recipient, "approval.decision", map[string]string{
+	vars := map[string]string{
 		"Title": what + " " + outcome,
 		"Body":  what + " was " + outcome + ".",
-	}, id)
+	}
+	g.events.PublishAlertTo(ctx, "", audience, recipient, "approval.decision", vars, id)
+	g.tellManager(ctx, c, "approval.decision", vars, id)
 }
 
 // notifyPayment tells the next signer a payment is waiting, or the approvals
@@ -562,16 +571,17 @@ func (g *GovernanceController) notifyPayment(ctx context.Context, p models.GovPa
 		what += " \"" + strings.TrimSpace(ms.Name) + "\""
 	}
 	detail := ""
-	if c, err := g.gov.GetContract(ctx, p.ContractID); err == nil {
+	c, err := g.gov.GetContract(ctx, p.ContractID)
+	if err == nil {
 		cur = c.EffectiveCurrency(p.Currency)
 		detail = " on contract " + c.Number
 	}
 	if _, waiting := models.WaitingDesk(models.ChainGovPayment, p.ChainKey, p.Stage); !waiting {
-		g.notifyGovDecision(ctx, what+detail, p.ID, "marked as paid", "")
+		g.notifyGovDecision(ctx, what+detail, p.ID, "marked as paid", "", c)
 		return
 	}
 	detail += ", " + amountIn(cur, p.Payable)
-	g.notifyWaiting(ctx, models.ChainGovPayment, p.ChainKey, p.Stage, what, detail, p.ID)
+	g.notifyWaiting(ctx, models.ChainGovPayment, p.ChainKey, p.Stage, what, detail, p.ID, c)
 }
 
 // notifyVariation tells the next signer a variation is waiting.
@@ -580,19 +590,20 @@ func (g *GovernanceController) notifyVariation(ctx context.Context, v models.Gov
 		return
 	}
 	detail := " (" + strings.TrimSpace(v.Title) + ")"
-	if c, err := g.gov.GetContract(ctx, v.ContractID); err == nil {
+	c, err := g.gov.GetContract(ctx, v.ContractID)
+	if err == nil {
 		detail += " on contract " + c.Number
 		if v.Amount != 0 {
 			detail += ", " + amountIn(c.EffectiveCurrency(v.Currency), v.Amount)
 		}
 	}
-	g.notifyWaiting(ctx, models.ChainGovVariation, v.ChainKey, v.Stage, "Variation "+strings.TrimSpace(v.Number), detail, v.ID)
+	g.notifyWaiting(ctx, models.ChainGovVariation, v.ChainKey, v.Stage, "Variation "+strings.TrimSpace(v.Number), detail, v.ID, c)
 }
 
 // notifyRequisition tells the next signer a request is waiting.
 func (g *GovernanceController) notifyRequisition(ctx context.Context, rq models.GovRequisition) {
 	g.notifyWaiting(ctx, models.ChainGovRequisition, rq.ChainKey, rq.Stage, "Request "+strings.TrimSpace(rq.No),
-		" ("+strings.TrimSpace(rq.Title)+"), "+amountIn(models.BaseCurrency, rq.Estimate), rq.ID)
+		" ("+strings.TrimSpace(rq.Title)+"), "+amountIn(models.BaseCurrency, rq.Estimate), rq.ID, nil)
 }
 
 // amountIn writes an amount as people read it: "UGX 1,250,000".
@@ -737,7 +748,7 @@ func (g *GovernanceController) RejectVariation(w http.ResponseWriter, r *http.Re
 		return
 	}
 	g.notifyGovDecision(r.Context(), "Variation "+strings.TrimSpace(updated.Number),
-		updated.ID, "rejected", "")
+		updated.ID, "rejected", "", g.contractOf(r.Context(), updated.ContractID))
 	g.postContractSystem(updated.ContractID,
 		"Variation "+strings.TrimSpace(updated.Number)+" rejected: "+reason)
 	views.JSON(w, http.StatusOK, updated)

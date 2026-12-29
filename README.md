@@ -70,6 +70,7 @@ DATABASE_URL=postgres://cm:cm@localhost:5434/cm?sslmode=disable \
 | `SERVICE_CLIENT_ID`       | `iag-contract-management`               |
 | `SERVICE_CLIENT_SECRET`   | (required in production)                |
 | `AUTH_TOKEN_URL`          | derived from `JWT_ISSUER`               |
+| `UPSTREAM_ERP`            | (optional) HR address, for picking a contract manager |
 | `ALLOWED_ORIGINS`         | (required in production)                |
 | `TRUSTED_PROXIES`         | (comma-separated proxy CIDRs; default empty = trust none) |
 | `REQUEST_TIMEOUT_SECONDS` | `30`                                    |

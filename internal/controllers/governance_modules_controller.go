@@ -140,7 +140,7 @@ func (g *GovernanceController) AdvanceRequisition(w http.ResponseWriter, r *http
 		return
 	}
 	if approved {
-		g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No), updated.ID, "approved", updated.Requester)
+		g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No), updated.ID, "approved", updated.Requester, nil)
 	} else {
 		g.notifyRequisition(r.Context(), *updated)
 	}
@@ -261,7 +261,7 @@ func (g *GovernanceController) RejectRequisition(w http.ResponseWriter, r *http.
 		return
 	}
 	g.notifyGovDecision(r.Context(), "Request "+strings.TrimSpace(updated.No),
-		updated.ID, "rejected", updated.Requester)
+		updated.ID, "rejected", updated.Requester, nil)
 	views.JSON(w, http.StatusOK, updated)
 }
 

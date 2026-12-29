@@ -238,7 +238,12 @@ type GovContract struct {
 	StartDate         string `json:"startDate,omitempty"`
 	EndDate           string `json:"endDate,omitempty"`
 	Location          string `json:"location,omitempty"`
+	// PM is the contract manager's name. ManagerEmployeeNo is their number in
+	// HR and ManagerEmail where notices about the contract reach them; both are
+	// blank on names typed before the picker existed.
 	PM                string `json:"pm,omitempty"`
+	ManagerEmployeeNo string `json:"managerEmployeeNo,omitempty"`
+	ManagerEmail      string `json:"managerEmail,omitempty"`
 	Department        string `json:"department,omitempty"`
 	Value             int64  `json:"value"`
 	// Currency is the ISO-ish code the value/milestones/payments are in
@@ -285,6 +290,8 @@ type GovContractInput struct {
 	EndDate           string          `json:"endDate"`
 	Location          string          `json:"location"`
 	PM                string          `json:"pm"`
+	ManagerEmployeeNo string          `json:"managerEmployeeNo"`
+	ManagerEmail      string          `json:"managerEmail"`
 	Department        string          `json:"department"`
 	Value             int64           `json:"value"`
 	Currency          string          `json:"currency"`
@@ -314,6 +321,8 @@ type GovContractPatch struct {
 	EndDate           *string          `json:"endDate,omitempty"`
 	Location          *string          `json:"location,omitempty"`
 	PM                *string          `json:"pm,omitempty"`
+	ManagerEmployeeNo *string          `json:"managerEmployeeNo,omitempty"`
+	ManagerEmail      *string          `json:"managerEmail,omitempty"`
 	Department        *string          `json:"department,omitempty"`
 	Value             *int64           `json:"value,omitempty"`
 	Currency          *string          `json:"currency,omitempty"`

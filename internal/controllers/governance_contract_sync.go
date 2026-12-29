@@ -38,6 +38,7 @@ func contractSyncData(c models.GovContract, partyID string) map[string]any {
 		"otherValues": otherValuesOrEmpty(c.OtherValues),
 		"status":      string(c.Status),
 		"pmProjectId": c.PMProjectID,
+		"managerName": strings.TrimSpace(c.PM),
 		"updatedAt":   c.UpdatedAt.UTC().Format("2006-01-02T15:04:05.000000Z07:00"),
 	}
 }
