@@ -53,3 +53,19 @@ func TestDevelopmentDefaults(t *testing.T) {
 		t.Fatalf("port: %s", cfg.Port)
 	}
 }
+
+func TestRequestsOnPlatformNeedsStoredChains(t *testing.T) {
+	os.Clearenv()
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost/cm")
+	if Load().RequestsOnPlatform {
+		t.Fatal("REQUESTS_ON_PLATFORM must default to off")
+	}
+	t.Setenv("REQUESTS_ON_PLATFORM", "true")
+	if err := Load().Validate(); err == nil {
+		t.Fatal("requests on the platform started without APPROVAL_CHAINS_FROM_DB")
+	}
+	t.Setenv("APPROVAL_CHAINS_FROM_DB", "true")
+	if err := Load().Validate(); err != nil {
+		t.Fatalf("both on: %v", err)
+	}
+}

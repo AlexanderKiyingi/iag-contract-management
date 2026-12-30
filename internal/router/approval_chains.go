@@ -98,6 +98,23 @@ func validateDraft(c *gin.Context) {
 		return
 	}
 	key := strings.TrimSpace(c.Param("chain"))
+	if models.IsRequestChainKey(key) {
+		// Request chains follow their own rules: the record's position is read
+		// from its status string, so the desks' status labels must stay
+		// distinct, and the CEO-style skip-ahead is allowed where the chain says.
+		if strings.TrimSpace(body.TerminalLabel) == "" {
+			body.TerminalLabel = models.RequestTerminal
+		}
+		if err := models.ValidateRequestChainDef(body.Definition); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": strings.TrimPrefix(err.Error(), "invalid approval chain: ")})
+			return
+		}
+		out, _ := json.Marshal(body)
+		c.Request.Body = io.NopCloser(bytes.NewReader(out))
+		c.Request.ContentLength = int64(len(out))
+		c.Next()
+		return
+	}
 	if strings.TrimSpace(body.TerminalLabel) == "" {
 		// The terminal label is fixed per chain; a draft that leaves it out
 		// means "as it is".

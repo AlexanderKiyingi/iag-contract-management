@@ -27,6 +27,9 @@ type GovernanceController struct {
 	docs   *objstore.Presigner // nil when object storage is unconfigured
 	chat   *chat.Service       // nil when chat is unconfigured
 	people *hr.Directory       // nil when HR is not connected
+	// requestsOn is REQUESTS_ON_PLATFORM: requests can be raised and approved
+	// here. Off, the request API only reads (see governance_requests_controller.go).
+	requestsOn bool
 }
 
 // ChainStore is the platform chain store when APPROVAL_CHAINS_FROM_DB is on,

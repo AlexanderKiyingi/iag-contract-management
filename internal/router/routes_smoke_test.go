@@ -31,6 +31,17 @@ func TestGovernanceRoutePatternsRegister(t *testing.T) {
 	gov.GET("/contracts/:id/obligations", h)
 	gov.GET("/contracts/:id/closeout", h)
 	gov.GET("/milestones/:id", h)
+
+	// Requests: static `meta` beside the :ref wildcard, and the verbs under it.
+	gov.GET("/requests", h)
+	gov.POST("/requests", h)
+	gov.GET("/requests/meta", h)
+	gov.GET("/requests/:ref", h)
+	gov.PATCH("/requests/:ref", h)
+	gov.GET("/requests/:ref/history", h)
+	for _, v := range []string{"submit", "approve", "pay", "reject", "amend", "cancel", "issue", "return"} {
+		gov.POST("/requests/:ref/"+v, h)
+	}
 	gov.GET("/variations/:id/advance", h)
 
 	// Monthly-report additions — these must coexist with the above.

@@ -68,6 +68,10 @@ func (g *GovStore) UseChainStore(ctx context.Context) error {
 		}
 		defaults = append(defaults, d)
 	}
+	// The request chains (general / payment / oral payment, and equipment /
+	// vehicle) live in the same store. They are seeded as version 1 from the
+	// monolith's chain; nothing routes through them until REQUESTS_ON_PLATFORM.
+	defaults = append(defaults, models.RequestChainDefaults()...)
 	st, err := chainstore.New(g.pool, ChainStoreService, defaults)
 	if err != nil {
 		return err
