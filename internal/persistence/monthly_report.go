@@ -47,8 +47,46 @@ func (s *GovStore) GetContractor(ctx context.Context, id string) (*models.GovCon
 	return c, err
 }
 
+// numberIfBlank calls insert with the number the client sent. When it sent none,
+// insert gets the next one of the series (CTR-0001) inside a transaction that
+// holds a lock until the row commits, so two people saving at the same moment
+// cannot get the same number.
+func (s *GovStore) numberIfBlank(ctx context.Context, sent, table, column, prefix string, insert func(q rowQuerier, number string) error) error {
+	if sent = strings.TrimSpace(sent); sent != "" {
+		return insert(s.pool, sent)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "contract_management.number:"+table); err != nil {
+			return err
+		}
+		var top int64
+		// table and column are constants of the callers below, never input.
+		err := tx.QueryRow(ctx, fmt.Sprintf(
+			`SELECT COALESCE(MAX(substring(%[1]s FROM $1)::bigint), 0) FROM %[2]s WHERE %[1]s LIKE $2`, column, table),
+			"^"+prefix+"-([0-9]{1,12})$", prefix+"-%").Scan(&top)
+		if err != nil {
+			return err
+		}
+		return insert(tx, fmt.Sprintf("%s-%04d", prefix, top+1))
+	})
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 func (s *GovStore) CreateContractor(ctx context.Context, c models.GovContractor) (*models.GovContractor, error) {
-	row := s.pool.QueryRow(ctx, `
+	var out *models.GovContractor
+	err := s.numberIfBlank(ctx, c.Code, "gov_contractors", "code", "CTR", func(q rowQuerier, code string) (err error) {
+		c.Code = code
+		out, err = insertContractor(ctx, q, c)
+		return err
+	})
+	return out, err
+}
+
+func insertContractor(ctx context.Context, q rowQuerier, c models.GovContractor) (*models.GovContractor, error) {
+	row := q.QueryRow(ctx, `
 		INSERT INTO gov_contractors (
 			id, name, contact, platform_user_id, user_email,
 			company, code, username, type, address, phone, email,
@@ -405,7 +443,17 @@ func (s *GovStore) CreateValuation(ctx context.Context, v models.Valuation) (*mo
 	if v.Status == "" {
 		v.Status = models.ValuationDraft
 	}
-	row := s.pool.QueryRow(ctx, `
+	var out *models.Valuation
+	err := s.numberIfBlank(ctx, v.Reference, "gov_valuations", "reference", "PCERT", func(q rowQuerier, reference string) (err error) {
+		v.Reference = reference
+		out, err = insertValuation(ctx, q, v)
+		return err
+	})
+	return out, err
+}
+
+func insertValuation(ctx context.Context, q rowQuerier, v models.Valuation) (*models.Valuation, error) {
+	row := q.QueryRow(ctx, `
 		INSERT INTO gov_valuations
 			(id, contractor_id, contractor_name, period, contract_sum, amount_paid, verified_value_owed,
 			 consultant_recommendation, ceo_approval, remarks, verified_date,
