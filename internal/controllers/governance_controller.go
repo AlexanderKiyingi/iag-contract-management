@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -345,7 +346,17 @@ func (g *GovernanceController) PatchContract(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	before := *existing
 	applyContractPatch(existing, p)
+	// A renewal overwrites the end date and the value, and the old term was
+	// then nowhere. A draft is still being written, so its edits are not kept.
+	if prevStatus != models.GovDraft {
+		if changed := termChanges(before, *existing); changed != "" {
+			existing.Activity = append(existing.Activity, models.GovActivity{
+				Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID, Action: changed,
+			})
+		}
+	}
 	if statusChanged {
 		existing.Activity = append(existing.Activity, models.GovActivity{
 			Date: nowStamp(), Actor: g.actor(r), ByID: g.raiser(r).ID,
@@ -696,6 +707,43 @@ func patchesTerms(c models.GovContract, p models.GovContractPatch) bool {
 		n.StartDate != c.StartDate || n.EndDate != c.EndDate ||
 		n.Value != c.Value || n.Retention != c.Retention || n.VariationTotal != c.VariationTotal ||
 		n.MainCurrency() != c.MainCurrency() || n.ExchangeRate != c.ExchangeRate
+}
+
+// termChanges words what changed in a contract's dates and value, old → new, or
+// "" when neither moved.
+func termChanges(before, after models.GovContract) string {
+	shown := func(v string) string {
+		if v == "" {
+			return "not set"
+		}
+		return v
+	}
+	var parts []string
+	add := func(name, was, is string) {
+		if was != is {
+			parts = append(parts, name+" "+shown(was)+" → "+shown(is))
+		}
+	}
+	add("start date", before.StartDate, after.StartDate)
+	add("end date", before.EndDate, after.EndDate)
+	add("value", before.MainCurrency()+" "+groupThousands(before.Value), after.MainCurrency()+" "+groupThousands(after.Value))
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Terms changed: " + strings.Join(parts, "; ")
+}
+
+// groupThousands writes 1250000 as 1,250,000.
+func groupThousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	sign := ""
+	if n < 0 {
+		sign, s = "-", s[1:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return sign + s
 }
 
 func applyContractPatch(c *models.GovContract, p models.GovContractPatch) {
