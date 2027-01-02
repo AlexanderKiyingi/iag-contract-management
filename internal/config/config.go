@@ -71,6 +71,13 @@ type Config struct {
 	// the shared admin API. Off by default. APPROVAL_CHAINS_FROM_DB.
 	ApprovalChainsFromDB bool
 
+	// RequestsOnPlatform turns on raising and approving general, payment (IPC),
+	// oral-payment and equipment / vehicle requests here. Off by default: the ERP
+	// monolith approves them and the platform only follows its decisions (clone
+	// loader 21). Needs ApprovalChainsFromDB, because the requests walk the
+	// stored chains. REQUESTS_ON_PLATFORM.
+	RequestsOnPlatform bool
+
 	// S3 is the S3-compatible object store (AWS S3 / Cloudflare R2 / MinIO)
 	// used for governance document uploads. Disabled when not fully configured.
 	S3 S3Config
@@ -167,6 +174,7 @@ func Load() Config {
 		RequestTimeout:       time.Duration(envInt("REQUEST_TIMEOUT_SECONDS", 30)) * time.Second,
 		SeedOnStartup:        seedOnStartup,
 		ApprovalChainsFromDB: strings.EqualFold(strings.TrimSpace(os.Getenv("APPROVAL_CHAINS_FROM_DB")), "true"),
+		RequestsOnPlatform:   strings.EqualFold(strings.TrimSpace(os.Getenv("REQUESTS_ON_PLATFORM")), "true"),
 		S3: S3Config{
 			Endpoint:  envStr("S3_ENDPOINT", ""),
 			Region:    envStr("S3_REGION", "auto"),
@@ -185,6 +193,9 @@ func (c Config) Validate() error {
 	}
 	if c.Audience == "" {
 		return fmt.Errorf("AUDIENCE is required (e.g. iag.contract-management)")
+	}
+	if c.RequestsOnPlatform && !c.ApprovalChainsFromDB {
+		return fmt.Errorf("REQUESTS_ON_PLATFORM needs APPROVAL_CHAINS_FROM_DB=true: requests are approved on the stored chains, and approving them on a built-in copy would leave nobody able to edit the chain that is in force")
 	}
 	if c.IsProduction() {
 		var missing []string

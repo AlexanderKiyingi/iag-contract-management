@@ -49,6 +49,19 @@ func TestRoutesMountWithStoredApprovalChains(t *testing.T) {
 	}
 
 	off := routes(false)
+	requestRoutes := []string{
+		"GET /v1/governance/requests", "POST /v1/governance/requests", "GET /v1/governance/requests/meta",
+		"GET /v1/governance/requests/:ref", "PATCH /v1/governance/requests/:ref", "GET /v1/governance/requests/:ref/history",
+		"POST /v1/governance/requests/:ref/submit", "POST /v1/governance/requests/:ref/approve",
+		"POST /v1/governance/requests/:ref/pay", "POST /v1/governance/requests/:ref/reject",
+		"POST /v1/governance/requests/:ref/amend", "POST /v1/governance/requests/:ref/cancel",
+		"POST /v1/governance/requests/:ref/issue", "POST /v1/governance/requests/:ref/return",
+	}
+	for _, k := range requestRoutes {
+		if _, ok := off[k]; !ok {
+			t.Errorf("switch off: %s not mounted (reads are always on, writes answer 409)", k)
+		}
+	}
 	for _, k := range []string{
 		"GET /v1/governance/approval-chains", "PUT /v1/governance/approval-chains/:chain",
 		"POST /v1/governance/approval-chains/reload", "GET /v1/governance/approval-chains/:chain",
@@ -65,6 +78,11 @@ func TestRoutesMountWithStoredApprovalChains(t *testing.T) {
 
 	// NewMVC starts the chain store when the switch is on.
 	on := routes(true)
+	for _, k := range requestRoutes {
+		if _, ok := on[k]; !ok {
+			t.Errorf("chains from db: %s not mounted", k)
+		}
+	}
 	for _, k := range []string{
 		"GET /v1/governance/approval-chains", "GET /v1/governance/approval-chains/:chain",
 		"GET /v1/governance/admin/approval-chains", "PUT /v1/governance/admin/approval-chains/:chain",

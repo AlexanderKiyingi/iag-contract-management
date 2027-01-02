@@ -141,6 +141,7 @@ const PermManageApprovalChains = "contracts.manage_approval_chains"
 // allPermissionKeys so custom roles can carry them.
 func workflowPermissions() []PermissionDescriptor {
 	out := StagePermissionDescriptors()
+	out = append(out, requestPermissionDescriptors()...)
 	return append(out, PermissionDescriptor{
 		Name:        PermManageApprovalChains,
 		Description: "Edit and reload the governance approval desk matrix",

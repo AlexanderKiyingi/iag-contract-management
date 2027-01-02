@@ -64,6 +64,20 @@ func useStoredApprovalChains(gs *persistence.GovStore) {
 	slog.Info("approval chains: stored chains on (APPROVAL_CHAINS_FROM_DB)")
 }
 
+// pinOpenRequests pins the requests still being approved that came from the ERP
+// with no chain version to the active one, so a later chain change leaves them
+// alone. A failure is logged: each request is also pinned when first acted on.
+func pinOpenRequests(gs *persistence.GovStore) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	n, err := gs.PinOpenRequests(ctx)
+	if err != nil {
+		slog.Warn("requests: could not pin the open requests to their chain version; each is pinned when first acted on", "error", err)
+		return
+	}
+	slog.Info("requests: on the platform (REQUESTS_ON_PLATFORM)", "pinned", n)
+}
+
 // NewMVC wires the dependency graph from a pre-opened Postgres pool. The
 // caller owns the pool's lifecycle.
 func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
@@ -95,6 +109,10 @@ func NewMVC(cfg config.Config, pg *persistence.Postgres, bus *events.Bus) *MVC {
 		Uploads:     controllers.NewUploadsController(store),
 		Exports:     controllers.NewExportsController(store),
 		Admin:       controllers.NewAdminController(store, pg, bus),
+	}
+	mvc.Governance.UseRequests(cfg.RequestsOnPlatform)
+	if cfg.RequestsOnPlatform {
+		pinOpenRequests(govStore)
 	}
 	mvc.Governance.UseDirectory(hr.New(cfg.UpstreamERP, cfg.AuthTokenURL, cfg.ServiceClientID, cfg.ServiceClientSecret))
 	return mvc

@@ -169,6 +169,25 @@ func registerRoutes(g *gin.RouterGroup, mvc *app.MVC, hub *realtime.Hub) {
 	gov.POST("/requisitions/:id/reject", wrap(mvc.Governance.RejectRequisition))
 	gov.POST("/requisitions/:id/convert", wrap(mvc.Governance.ConvertRequisition))
 
+	// Requests: general, payment (IPC), oral-payment and equipment / vehicle
+	// requests, addressed by reference (GREQ-0022). Reading is always on; every
+	// write answers 409 until REQUESTS_ON_PLATFORM is on (the ERP approves them
+	// until the switch-over).
+	gov.GET("/requests", wrap(mvc.Governance.ListRequests))
+	gov.POST("/requests", wrap(mvc.Governance.CreateRequest))
+	gov.GET("/requests/meta", wrap(mvc.Governance.RequestsMeta))
+	gov.GET("/requests/:ref", wrap(mvc.Governance.GetRequest))
+	gov.PATCH("/requests/:ref", wrap(mvc.Governance.PatchRequest))
+	gov.GET("/requests/:ref/history", wrap(mvc.Governance.RequestHistory))
+	gov.POST("/requests/:ref/submit", wrap(mvc.Governance.SubmitRequest))
+	gov.POST("/requests/:ref/approve", wrap(mvc.Governance.ApproveRequest))
+	gov.POST("/requests/:ref/pay", wrap(mvc.Governance.PayRequest))
+	gov.POST("/requests/:ref/reject", wrap(mvc.Governance.RejectRequest))
+	gov.POST("/requests/:ref/amend", wrap(mvc.Governance.AmendRequest))
+	gov.POST("/requests/:ref/cancel", wrap(mvc.Governance.CancelRequest))
+	gov.POST("/requests/:ref/issue", wrap(mvc.Governance.IssueRequest))
+	gov.POST("/requests/:ref/return", wrap(mvc.Governance.ReturnRequest))
+
 	gov.GET("/obligations", wrap(mvc.Governance.ListObligations))
 	gov.GET("/contracts/:id/obligations", wrap(mvc.Governance.ListContractObligations))
 	gov.POST("/contracts/:id/obligations", wrap(mvc.Governance.CreateObligation))

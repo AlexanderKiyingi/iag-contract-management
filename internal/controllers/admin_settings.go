@@ -42,6 +42,14 @@ func SettingsRegistry(c config.Config) *settings.Registry {
 			Current:     func() any { return c.ApprovalChainsFromDB },
 		},
 
+		settings.Setting{
+			Key: "REQUESTS_ON_PLATFORM", Group: "Approvals", Kind: settings.Bool, Default: "false",
+			Label:       "Approve general, payment, oral-payment and equipment requests here",
+			Description: "On: these requests are raised and approved on the platform, on the chains set in IAG Admin (needs \"Use the approval chains set in IAG Admin\" on too). Off: Finance approves them in the ERP, the platform only shows the ERP's decisions, and every raise, edit and approval here is refused. Turn on only once the ERP stops approving them and the clone no longer copies them in.",
+			Critical:    true,
+			Current:     func() any { return c.RequestsOnPlatform },
+		},
+
 		// Approvals
 		settings.Setting{
 			Key: "CONTRACTS_REQUIRE_PROCUREMENT_APPROVAL", Group: "Approvals", Kind: settings.Bool, Default: "true",
